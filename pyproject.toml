@@ -1,0 +1,19 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mem-mcp"
+version = "0.2.0"
+description = "Headless Markdown hierarchical memory MCP server for LLM self-maintained vaults (e.g. AstrBot + Obsidian)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=2.0.0,<3",
+]
+
+[project.scripts]
+mem-mcp = "core.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["core"]
