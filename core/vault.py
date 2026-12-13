@@ -617,7 +617,7 @@ class MemoryVault:
         if count == 0:
             base_err = self._err("patch_not_found", path=rel)
             banner = self._msg("backlinks_banner")
-            if (banner and banner in norm_old) or "[Auto-generated Backlinks" in norm_old:
+            if banner and banner in norm_old:
                 hint = self._err("patch_backlinks_hint")
                 if hint:
                     base_err = f"{base_err} {hint}"

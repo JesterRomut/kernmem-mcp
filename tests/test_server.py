@@ -69,13 +69,13 @@ class MCPServerIntegrationTest(unittest.TestCase):
                     read_res = await client.call_tool("mem_read", {"path": ""})
                     self.assertFalse(read_res.is_error)
                     text = "".join(getattr(block, "text", "") for block in read_res.content)
-                    self.assertIn("# Directory: /", text)
+                    self.assertIn("# 目录：/", text)
                     self.assertIn("[[user/INDEX]]", text)
 
                     group_res = await client.call_tool("mem_read", {"path": "group"})
                     self.assertFalse(group_res.is_error)
                     group_text = "".join(getattr(block, "text", "") for block in group_res.content)
-                    self.assertIn("[Auto-generated Backlinks", group_text)
+                    self.assertIn("[自动生成的反向链接", group_text)
                     self.assertIn("user/INDEX.md", group_text)
 
                     group_no_bl = await client.call_tool(
@@ -85,7 +85,7 @@ class MCPServerIntegrationTest(unittest.TestCase):
                     group_no_bl_text = "".join(
                         getattr(block, "text", "") for block in group_no_bl.content
                     )
-                    self.assertNotIn("[Auto-generated Backlinks", group_no_bl_text)
+                    self.assertNotIn("[自动生成的反向链接", group_no_bl_text)
 
                     # mem_move: promote group.md -> group/INDEX.md
                     move_res = await client.call_tool(
@@ -93,7 +93,7 @@ class MCPServerIntegrationTest(unittest.TestCase):
                         {"src": "group.md", "dst": "group/INDEX.md"},
                     )
                     move_text = "".join(getattr(block, "text", "") for block in move_res.content)
-                    self.assertIn("Moved 'group.md' -> 'group/INDEX.md'", move_text)
+                    self.assertIn("已移动「group.md」->「group/INDEX.md」", move_text)
                     self.assertIn("user/INDEX.md", move_text)
 
                     # mem_delete: merge/redirect alice -> concept
@@ -102,7 +102,7 @@ class MCPServerIntegrationTest(unittest.TestCase):
                         {"path": "user/alice.md", "redirect_to": "concept.md"},
                     )
                     del_text = "".join(getattr(block, "text", "") for block in del_res.content)
-                    self.assertIn("Deleted 'user/alice.md'", del_text)
+                    self.assertIn("已删除「user/alice.md」", del_text)
                     self.assertIn(".trash/", del_text)
                     self.assertIn("group/INDEX.md", del_text)
 
@@ -113,7 +113,7 @@ class MCPServerIntegrationTest(unittest.TestCase):
 
                     search_res = await client.call_tool("mem_search", {"query": "main user"})
                     search_text = "".join(getattr(block, "text", "") for block in search_res.content)
-                    self.assertIn("No matches found", search_text)
+                    self.assertIn("未找到包含", search_text)
 
                     resources_res = await client.list_resources()
                     uris = {str(r.uri) for r in resources_res.resources}

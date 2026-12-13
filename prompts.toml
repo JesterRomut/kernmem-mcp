@@ -11,238 +11,240 @@ append_root_view = true
 # 附加根目录视图时的最大字符数（设为 0 表示不截断）
 root_view_max_chars = 3000
 # 附加根目录视图前的分隔标题
-root_view_heading = "--- Current Root View ---"
+root_view_heading = "--- 当前根目录视图 ---"
 
 instructions = '''
-You have access to a hierarchical Markdown memory vault. At the start of a session (or before reading/updating memory for the first time), call mem_read(path="") to inspect the root INDEX.md rules and live top-level index.
-Core rules:
-1. Directory indexes are generated LIVE from each note's YAML frontmatter (aliases and description). Do NOT manually write or maintain child index tables in INDEX.md.
-2. Every note (and every subdirectory's INDEX.md) should start with YAML frontmatter:
+你拥有一个分层 Markdown 长期记忆库，由你自己维护。
+在新会话开始（或首次需要查阅/更新记忆）时，请先调用 mem_read(path="") 查看根目录 INDEX.md 中的维护规则与顶层实时索引。
+
+核心规则：
+1. 目录索引表由系统根据各篇笔记的 YAML frontmatter（aliases 与 description）实时自动生成，切勿在 INDEX.md 中手写或维护子项表格。
+2. 每篇记忆（以及每个子目录的 INDEX.md）开头都应包含 YAML frontmatter：
    ---
    aliases:
-     - <display name, nickname, or numeric ID>
-   description: <one-line summary>
+     - 名称、昵称或平台 ID
+   description: 一句话摘要
    ---
-3. Prefer mem_patch over mem_write(overwrite=true) for existing files to avoid losing older memories. To patch a directory's INDEX.md frontmatter directly, call mem_read('<dir>/INDEX.md') first.
-4. Use mem_search when looking up a user ID, nickname, group ID, or meme across the vault.
-5. Use mem_move(src, dst) to rename, recategorize, turn a growing note into a directory (e.g. 'foo.md' -> 'foo/INDEX.md'), or demote an empty directory back to a note; all [[wikilinks]] across the vault are updated automatically.
-6. Use mem_delete(path, redirect_to=...) to clean up obsolete notes or finish merging two duplicate notes (deleted files are safely soft-deleted to hidden .trash/, and redirect_to rewrites all incoming [[wikilinks]] to the surviving note).
-7. Single source of truth: store each fact only in its primary note (e.g. personal traits in user/, group-specific memes in group/) and link via [[wikilinks]] instead of duplicating details across files. mem_read automatically appends read-only backlinks when other notes reference the current one.
+3. 修改已有文件一律优先使用 mem_patch 局部修改，避免用 mem_write(overwrite=true) 全量覆写导致旧记忆丢失。如需直接修改某个目录 INDEX.md 的 frontmatter，请先调用 mem_read("<目录>/INDEX.md") 读取原文。
+4. 按用户 ID、昵称、群号或特定梗查找记忆时，优先使用 mem_search 全库检索。
+5. 需要重命名、调整分类、将内容膨胀的单文件升级为目录（如 "foo.md" -> "foo/INDEX.md"），或将空目录降级回单文件时，使用 mem_move(src, dst)，全库 [[wikilink]] 双链会自动同步更新。
+6. 清理过时记忆或完成重复笔记合并时，使用 mem_delete(path, redirect_to=...)；删除的文件会安全软删至隐藏目录 .trash/，传入 redirect_to 可自动把所有指向旧笔记的双链重定向到保留笔记。
+7. 单一事实来源：同一条事实只记录在最归属的记忆中（如个人特征记在 user/，某群专属梗记在对应 group/），其他笔记仅通过 [[wikilink]] 引用、不要两头重复抄写；调用 mem_read 时，若有其他笔记引用了当前笔记，末尾会自动附带只读反向链接。
 '''
 
 [resources]
 root_index = '''
-Root INDEX.md overview plus live auto-generated top-level index.
+记忆库根目录 INDEX.md 概述及实时自动生成的顶层索引表。
 '''
 
 [tools]
 mem_read = '''
-Read a Markdown note, or a directory's INDEX.md overview + live frontmatter index.
+读取指定 Markdown 记忆文件，或读取目录的 INDEX.md 概述与实时 frontmatter 索引表。
 
-IMPORTANT: Call mem_read(path="") FIRST at the beginning of a conversation (or before your first memory lookup/write) to load the root rules and top-level index.
+重要提示：新会话开始（或首次查询/写入记忆前），请先调用 mem_read(path="") 加载根目录规则与顶层索引。
 
-When path is a directory (e.g. "", "user"), returns that directory's INDEX.md overview followed by an auto-generated table built from every child's YAML frontmatter (aliases & description). To read raw YAML frontmatter of a directory's INDEX.md for patching, pass "<dir>/INDEX.md" explicitly.
+当 path 为目录（如 ""、"user"）时，返回该目录 INDEX.md 的正文概述，并附带由所有直接子项的 YAML frontmatter（aliases 与 description）实时生成的索引表。若要读取目录 INDEX.md 的原始 YAML frontmatter 以便局部修改，请显式传入 "<目录>/INDEX.md"。
 
-When include_backlinks is true (default) and other notes link to this note via [[wikilinks]], a read-only backlinks section is appended at the bottom (not part of the file content — do not include it in mem_patch).
+当 include_backlinks 为 true（默认）且有其他笔记通过 [[wikilink]] 引用了当前笔记时，会在末尾附带只读反向链接区块（该区块不属于文件正文，调用 mem_patch 时切勿将其包含在 old_text/new_text 中）。
 
-Args:
-    path: Relative path inside the vault (e.g. "", "group", "group.md", "user", "user/INDEX.md", "user/kernschmelze"). Empty string "" reads the vault root.
-    max_entries: Optional cap on rows shown in a directory's auto-generated index.
-    include_backlinks: Append read-only backlinks from other notes (default true).
+参数：
+    path: 记忆库内的相对路径（如 ""、"group"、"group.md"、"user"、"user/INDEX.md"、"user/alice"）。空字符串 "" 表示读取根目录。
+    max_entries: 可选，限制目录实时索引表最多展示的条目数。
+    include_backlinks: 是否在末尾附带来自其他笔记的只读反向链接（默认 true）。
 '''
 
 mem_search = '''
-Search memory Markdown files (including frontmatter aliases & description).
+全文检索记忆库中的 Markdown 文件（包含 frontmatter 中的别名/ID 与正文，忽略大小写）。
 
-Use this to quickly locate a user ID, nickname, group ID, or specific meme anywhere in the vault without browsing every directory manually.
+适合在已知用户 ID、昵称、群号或某个梗名时快速定位相关记忆，无需逐层翻目录。
 
-Args:
-    query: Keyword or regex pattern to search for (case-insensitive).
-    path: Optional subdirectory or file path to restrict the search scope.
-    regex: Treat query as a regular expression when true; literal substring when false.
-    max_results: Maximum number of matching lines to return (default 30).
+参数：
+    query: 要检索的关键词或正则表达式。
+    path: 可选，限定检索的子目录或单个文件路径。
+    regex: 为 true 时按正则表达式匹配；为 false 时按普通字面文本匹配（默认 false）。
+    max_results: 最多返回的命中行数（默认 30）。
 '''
 
 mem_patch = '''
-Apply a surgical text patch to an existing memory file (or directory's INDEX.md).
+对已有记忆文件（或目录的 INDEX.md）执行精确局部替换。
 
-Always prefer mem_patch over mem_write(overwrite=true) when updating existing notes so unrelated memories are never accidentally dropped. Validates YAML frontmatter syntax before saving. Call mem_read first (or mem_read('<dir>/INDEX.md') for raw INDEX.md frontmatter) to inspect the exact current text.
+更新已有笔记时一律优先使用 mem_patch，避免使用 mem_write(overwrite=true) 误删旧记忆。保存前会自动校验 YAML frontmatter 语法。调用前请先用 mem_read（修改目录 INDEX.md 原文时用 mem_read("<目录>/INDEX.md")）确认当前精确文本。
 
-Args:
-    path: Relative file path (e.g. "group.md", "user/INDEX.md") or directory path (patches that directory's INDEX.md).
-    old_text: Exact existing text snippet to replace (must be unique unless replace_all=true).
-    new_text: Replacement text (use empty string "" to delete old_text).
-    replace_all: Replace every occurrence of old_text when true (default false).
+参数：
+    path: 相对文件路径（如 "group.md"、"user/INDEX.md"）或目录路径（直接修改该目录的 INDEX.md）。
+    old_text: 需要被替换的精确原有文本片段（默认必须唯一匹配，除非 replace_all=true）。
+    new_text: 替换后的新文本（传入空字符串 "" 可删除 old_text）。
+    replace_all: 为 true 时替换文件内所有匹配项（默认 false）。
 '''
 
 mem_write = '''
-Create a new Markdown memory file (or explicitly overwrite an existing one).
+新建一篇 Markdown 记忆文件（或显式全量覆写已有文件）。
 
-Every non-root file must include valid YAML frontmatter with 'aliases' and 'description' when strict frontmatter is enabled; directory indexes are generated automatically from frontmatter, so you do NOT need to manually edit the parent directory's INDEX.md table.
+开启严格 frontmatter 校验时，除根目录 INDEX.md 外的所有文件都必须以合法的 YAML frontmatter（包含 aliases 与 description）开头；目录索引表由系统自动生成，新建文件后无需手动去改上级 INDEX.md。
 
-Args:
-    path: Relative path to the Markdown file (e.g. "user/alice.md", "group/foo/INDEX.md"). The ".md" suffix is added automatically if omitted.
-    content: Full UTF-8 Markdown content to write (starting with YAML frontmatter).
-    overwrite: Must be true to replace an existing non-empty file. Defaults to false to prevent accidental memory loss (prefer mem_patch for edits).
+参数：
+    path: 相对文件路径（如 "user/alice.md"、"group/foo/INDEX.md"），省略 ".md" 后缀时会自动补全。
+    content: 完整的 UTF-8 Markdown 内容（以 YAML frontmatter 开头）。
+    overwrite: 覆写已存在的非空文件时必须设为 true；默认为 false 以防误覆写丢失旧记忆（日常更新请用 mem_patch）。
 '''
 
 mem_move = '''
-Move or rename a memory note or directory and automatically rewrite [[wikilinks]].
+移动或重命名记忆文件/目录，并自动改写全库相关的 [[wikilink]] 双链。
 
-Supports renaming notes, recategorizing across folders (e.g. 'group/meme.md' -> 'concept/meme.md'), turning a growing note into a directory ('group.md' -> 'group/INDEX.md'), or turning an empty directory back into a note ('group/INDEX.md' -> 'group.md'). Updates incoming and broken relative [[wikilinks]] automatically.
+支持单文件改名、跨目录调整分类（如 "group/meme.md" -> "concept/meme.md"）、将膨胀的单文件升级为目录（"group.md" -> "group/INDEX.md"），以及将空目录降级回单文件（"group/INDEX.md" -> "group.md"）。会自动更新全库入链以及因路径变化失效的相对出链。
 
-Args:
-    src: Existing relative file or directory path inside the vault.
-    dst: New relative destination path (must not already exist; follows lowerCamelCase when strict naming is enabled).
+参数：
+    src: 记忆库内已存在的相对文件或目录路径。
+    dst: 新的相对目标路径（目标不能已存在；开启严格命名时须符合小写驼峰英文命名规范）。
 '''
 
 mem_delete = '''
-Soft-delete a Markdown memory note into hidden .trash/ (or remove an empty directory).
+将 Markdown 记忆文件软删除至隐藏目录 .trash/（或移除一个空目录）。
 
-Deleted notes are moved to the hidden '.trash/' folder so they are completely invisible to mem_read, mem_search, mem_tree, and backlinks, while remaining manually recoverable. Refuses to delete root INDEX.md or non-empty directories.
+被删除的文件会移入隐藏的 ".trash/" 目录，对 mem_read、mem_search、mem_tree 和反向链接完全不可见，但仍保留人工恢复的可能。禁止删除根目录 INDEX.md 或非空目录。
 
-If other notes still link to this note via [[wikilinks]], deletion is blocked unless you:
-- pass redirect_to='<surviving_note>' (recommended when merging duplicate notes; rewrites all incoming [[wikilinks]] to the surviving note automatically), OR
-- update the referencing notes first, OR
-- pass force=true to delete anyway.
+若仍有其他笔记通过 [[wikilink]] 引用当前文件，删除会被拦截，你可以：
+- 传入 redirect_to="<保留笔记>"（合并重复笔记时推荐，自动将全库入链重定向到保留笔记），或
+- 先手动修改引用它的其他笔记，或
+- 传入 force=true 强制删除。
 
-Args:
-    path: Relative path to the .md file (or empty directory) to delete.
-    redirect_to: Optional existing note or directory to redirect incoming [[wikilinks]] to.
-    force: Allow deleting a note even when other notes still link to it (default false).
+参数：
+    path: 要删除的 .md 文件（或空目录）相对路径。
+    redirect_to: 可选，将所有指向被删笔记的 [[wikilink]] 自动重定向到该已有笔记或目录。
+    force: 为 true 时忽略剩余反向链接强制删除（默认 false）。
 '''
 
 mem_tree = '''
-Display a compact tree of directories and Markdown files in the memory vault.
+以简洁树状结构展示记忆库中的目录与 Markdown 文件。
 
-Args:
-    path: Optional subdirectory to inspect (default "" for vault root).
-    max_depth: Maximum folder depth to display (default 3).
+参数：
+    path: 可选，要查看的子目录路径（默认 "" 表示根目录）。
+    max_depth: 最多展开的目录层级深度（默认 3）。
 '''
 
 [messages]
 # 工具调用结果、阅读视图、索引表与反向链接文案（支持 {var} 占位符）
-error_prefix = "Error: {error}"
+error_prefix = "错误：{error}"
 
 # mem_read 目录与文件视图
-dir_header = "# Directory: {path}"
-dir_aliases = "Aliases: {aliases}"
-dir_description = "Description: {description}"
-dir_missing_index = "(missing INDEX.md in this directory)"
-file_header = "# File: {path}"
-file_empty = "(empty)"
+dir_header = "# 目录：{path}"
+dir_aliases = "别名：{aliases}"
+dir_description = "描述：{description}"
+dir_missing_index = "（当前目录缺少 INDEX.md）"
+file_header = "# 文件：{path}"
+file_empty = "（空文件）"
 
 # 目录实时索引表
-index_heading = "## Index"
-index_empty = "(no child notes or subdirectories yet)"
+index_heading = "## 索引"
+index_empty = "（当前目录下暂无子记忆或子目录）"
 index_table_header = "| 路径 | 别名 | 描述 |"
 index_table_separator = "| --- | --- | --- |"
-index_missing_note = "(missing INDEX.md)"
-index_truncated = "*(Showing {shown} of {total} entries. Use mem_search to find specific entries.)*"
-frontmatter_warning = "[frontmatter warning: {warning}]"
+index_missing_note = "（缺少 INDEX.md）"
+index_truncated = "*(仅展示前 {shown} 条，共 {total} 条；查找具体条目请使用 mem_search)*"
+frontmatter_warning = "[frontmatter 警告：{warning}]"
 
 # 自动反向链接（Backlinks）
-backlinks_banner = "[Auto-generated Backlinks — read-only, not part of file content]"
+backlinks_banner = "[自动生成的反向链接 — 只读，不属于文件正文]"
 backlinks_item = "- {path}:{line} | {text}"
-backlinks_truncated = "*(Showing {shown} of {total} backlinks. Use mem_search to find more.)*"
+backlinks_truncated = "*(仅展示前 {shown} 条，共 {total} 条反向链接；查看更多请使用 mem_search)*"
 
 # mem_tree
-tree_missing_index = "[missing INDEX.md]"
+tree_missing_index = "[缺少 INDEX.md]"
 
 # mem_search
-search_no_matches = "No matches found for '{query}'."
-search_path_match = "[path match]"
+search_no_matches = "未找到包含「{query}」的匹配内容。"
+search_path_match = "[路径命中]"
 search_hit = "{path}:{line}: {text}"
 
 # mem_patch / mem_write
-patch_done = "Patched '{path}' ({count} replacement(s))."
-write_created = "Created '{path}'."
-write_overwrote = "Overwrote '{path}'."
-missing_indexes_reminder = "Reminder: create missing directory overview file(s): {paths}"
+patch_done = "已局部修改「{path}」（共替换 {count} 处）。"
+write_created = "已新建「{path}」。"
+write_overwrote = "已覆写「{path}」。"
+missing_indexes_reminder = "提醒：请补建缺失的目录概述文件：{paths}"
 
 # mem_move / mem_delete
-move_done = "Moved '{old_path}' -> '{new_path}'."
-delete_done = "Deleted '{path}' (moved to '{trash_path}')."
-delete_empty_dir_done = "Removed empty directory '{path}'."
-removed_empty_dir = "Removed now-empty directory '{path}/'."
-redirected_links = "Redirected incoming links to '{target}'."
-updated_links_header = "Updated wikilinks:"
-updated_links_item = "- {path} ({count} link(s))"
-no_links_updated = "No wikilinks needed updating."
+move_done = "已移动「{old_path}」->「{new_path}」。"
+delete_done = "已删除「{path}」（已移入回收站「{trash_path}」）。"
+delete_empty_dir_done = "已移除空目录「{path}」。"
+removed_empty_dir = "已自动清理变空的目录「{path}/」。"
+redirected_links = "已将入链重定向至「{target}」。"
+updated_links_header = "已同步更新双链："
+updated_links_item = "- {path}（{count} 处）"
+no_links_updated = "无需更新其他文件的双链。"
 
 [errors]
 # 校验失败或护栏拦截时返回给 LLM 的错误提示（支持 {var} 占位符）
-path_empty = "Path cannot be empty."
-invalid_dir_name = "Directory name '{segment}' must be lowerCamelCase ASCII (matching ^[a-z][a-zA-Z0-9]*$)."
-file_must_be_md = "Memory file '{filename}' must end with '.md'."
-invalid_file_name = '''File name '{filename}' must be 'INDEX.md' or lowerCamelCase ASCII (matching ^[a-z][a-zA-Z0-9]*\.md$).'''
-invalid_relative_path = "Invalid relative path: '{path}'"
-hidden_path_denied = "Access to hidden path is not allowed: '{path}'"
-path_escapes_root = "Path escapes vault root: '{path}'"
-path_not_found = "Memory path not found: '{path}'"
-max_entries_invalid = "max_entries must be >= 1."
-max_depth_invalid = "max_depth must be >= 1."
-max_results_invalid = "max_results must be >= 1."
+path_empty = "路径不能为空。"
+invalid_dir_name = "目录名「{segment}」必须使用小写驼峰英文（需匹配 ^[a-z][a-zA-Z0-9]*$）。"
+file_must_be_md = "记忆文件名「{filename}」必须以 .md 结尾。"
+invalid_file_name = '''文件名「{filename}」必须为 INDEX.md 或小写驼峰英文（需匹配 ^[a-z][a-zA-Z0-9]*\.md$）。'''
+invalid_relative_path = "非法的相对路径：「{path}」"
+hidden_path_denied = "不允许访问隐藏路径：「{path}」"
+path_escapes_root = "路径超出记忆库根目录范围：「{path}」"
+path_not_found = "找不到记忆路径：「{path}」"
+max_entries_invalid = "max_entries 必须 >= 1。"
+max_depth_invalid = "max_depth 必须 >= 1。"
+max_results_invalid = "max_results 必须 >= 1。"
 
 # mem_search 报错
-search_query_empty = "Search query cannot be empty."
-search_invalid_regex = "Invalid regular expression: {error}"
+search_query_empty = "检索关键词不能为空。"
+search_invalid_regex = "正则表达式语法无效：{error}"
 
 # mem_patch 报错
-patch_old_text_empty = "old_text cannot be empty. Provide an exact existing snippet to replace, or use mem_write for a brand-new/empty file."
-patch_dir_missing_index = "Directory '{path}' has no INDEX.md to patch."
-patch_not_found = "old_text not found in '{path}'. Call mem_read first to inspect the exact current content."
-patch_backlinks_hint = "Note: the backlinks section is read-only and not part of the file; omit it from old_text/new_text."
-patch_multiple_matches = "old_text matched {count} times in '{path}'. Include more surrounding context for a unique match, or set replace_all=true."
+patch_old_text_empty = "old_text 不能为空。请提供文件中已存在的精确文本片段；若要写入全新的空文件请使用 mem_write。"
+patch_dir_missing_index = "目录「{path}」下没有可修改的 INDEX.md。"
+patch_not_found = "在「{path}」中未找到 old_text。请先调用 mem_read 检查当前精确内容。"
+patch_backlinks_hint = "提示：反向链接区块是只读附注，不属于文件正文，请勿将其包含在 old_text 或 new_text 中。"
+patch_multiple_matches = "old_text 在「{path}」中匹配到了 {count} 处。请补充更多上下文使其唯一匹配，或设置 replace_all=true。"
 
 # mem_write 报错
-write_target_is_dir = "'{path}' is a directory. Write to '{path}/INDEX.md' instead."
-write_exists_non_empty = "File '{path}' already exists and is non-empty. Prefer mem_patch for incremental updates, or pass overwrite=true if you truly intend to replace the entire file."
+write_target_is_dir = "「{path}」是一个目录，请改写到「{path}/INDEX.md」。"
+write_exists_non_empty = "文件「{path}」已存在且非空。日常更新请优先使用 mem_patch；如确需整文件替换，请显式传入 overwrite=true。"
 
 # mem_move 报错
-move_root_forbidden = "Cannot move the vault root directory."
-move_root_index_forbidden = "Cannot move the root INDEX.md."
-move_dst_empty = "Destination path cannot be empty."
-move_same_path = "Source and destination are the same: '{path}'"
-move_dir_into_self = "Cannot move directory '{src}' inside itself ('{dst}')."
-move_dst_exists = "Destination already exists: '{dst}'"
-move_unsupported_type = "Only .md files or directories can be moved."
-move_dst_is_dir = "Destination '{dst}' is an existing directory. Specify the full file path (e.g. '{dst}/{filename}')."
-move_demote_non_empty = "Cannot move '{src}' to '{dst}' while directory '{dir_path}/' still contains other entries: {entries}"
+move_root_forbidden = "不能移动记忆库根目录。"
+move_root_index_forbidden = "不能移动根目录的 INDEX.md。"
+move_dst_empty = "目标路径不能为空。"
+move_same_path = "源路径与目标路径相同：「{path}」"
+move_dir_into_self = "不能将目录「{src}」移动到其自身内部（「{dst}」）。"
+move_dst_exists = "目标路径已存在：「{dst}」"
+move_unsupported_type = "仅支持移动 .md 文件或目录。"
+move_dst_is_dir = "目标「{dst}」是已存在的目录，请指定完整文件路径（例如「{dst}/{filename}」）。"
+move_demote_non_empty = "目录「{dir_path}/」下仍有其他条目（{entries}），不能将「{src}」降级移出为「{dst}」。"
 
 # mem_delete 报错
-delete_root_forbidden = "Cannot delete the vault root directory."
-delete_dir_non_empty = "Cannot delete non-empty directory '{path}/' (contains: {entries}). Move or delete its files first."
-delete_dir_more_suffix = "(+{more} more)"
-delete_redirect_only_for_file = "redirect_to only applies when deleting a Markdown file."
-delete_root_index_forbidden = "Cannot delete the root INDEX.md."
-delete_unsupported_type = "Only .md files or empty directories can be deleted."
-delete_redirect_dir_missing_index = "redirect_to directory '{path}' has no INDEX.md."
-delete_redirect_same_file = "redirect_to cannot be the same file being deleted."
-delete_blocked_by_backlinks_header = "Cannot delete '{path}' because {total} backlink(s) still reference it:"
-delete_blocked_by_backlinks_more = "... and {more} more."
-delete_blocked_by_backlinks_hint = "Pass redirect_to='<target_note>' to rewrite these links (e.g. when merging notes), update the referencing notes first, or pass force=true to delete anyway."
+delete_root_forbidden = "不能删除记忆库根目录。"
+delete_dir_non_empty = "不能删除非空目录「{path}/」（当前包含：{entries}），请先移走或删除其中的文件。"
+delete_dir_more_suffix = "（另有 {more} 项）"
+delete_redirect_only_for_file = "redirect_to 参数仅在删除 Markdown 文件时可用。"
+delete_root_index_forbidden = "不能删除根目录的 INDEX.md。"
+delete_unsupported_type = "仅支持删除 .md 文件或空目录。"
+delete_redirect_dir_missing_index = "redirect_to 指定的目录「{path}」缺少 INDEX.md。"
+delete_redirect_same_file = "redirect_to 不能指向正在被删除的同一个文件。"
+delete_blocked_by_backlinks_header = "无法删除「{path}」，仍有 {total} 处反向链接引用了它："
+delete_blocked_by_backlinks_more = "……另有 {more} 处未列出。"
+delete_blocked_by_backlinks_hint = "请传入 redirect_to='<保留笔记>' 自动重定向这些双链（合并笔记时推荐），或先修改引用处，或传入 force=true 强制删除。"
 
 # YAML frontmatter 校验报错
-invalid_frontmatter = "Invalid frontmatter for '{path}': {error}"
-fm_unclosed_double_quote = "Line {line}: unclosed double-quoted string."
-fm_unclosed_single_quote = "Line {line}: unclosed single-quoted string."
-fm_unquoted_colon = '''Line {line}: unquoted ':' inside value {value}. Wrap the value in double quotes (e.g. description: "QQ群: 聊天群").'''
-fm_malformed_inline_list = "Line {line}: malformed inline list {value} (missing closing ']')."
-fm_empty_inline_list_item = "Line {line}: empty element in inline list."
-fm_unclosed_quote_in_list = "Line {line}: unclosed quote inside inline list."
-fm_list_item_without_key = "Line {line}: list item without a preceding key."
-fm_unexpected_indent = "Line {line}: unexpected indented line {raw_line}. Use flat key: value pairs or '- item' lists in frontmatter."
-fm_invalid_yaml_line = "Line {line}: invalid YAML line {raw_line}."
-fm_aliases_must_be_list = "'aliases' must be a YAML list of strings."
-fm_description_must_be_string = "'description' must be a single string, not a list."
-fm_unclosed = "Unclosed YAML frontmatter: missing closing '---' line."
-fm_unclosed_short = "unclosed frontmatter"
+invalid_frontmatter = "「{path}」的 YAML frontmatter 无效：{error}"
+fm_unclosed_double_quote = "第 {line} 行：双引号字符串未闭合。"
+fm_unclosed_single_quote = "第 {line} 行：单引号字符串未闭合。"
+fm_unquoted_colon = '''第 {line} 行：值 {value} 中包含未加引号的英文冒号，请用双引号包裹（例如 description: "QQ群: 聊天群"）。'''
+fm_malformed_inline_list = "第 {line} 行：行内列表格式错误 {value}（缺少闭合的 ']'）。"
+fm_empty_inline_list_item = "第 {line} 行：行内列表中存在空元素。"
+fm_unclosed_quote_in_list = "第 {line} 行：行内列表中的引号未闭合。"
+fm_list_item_without_key = "第 {line} 行：列表项缺少所属的键名。"
+fm_unexpected_indent = "第 {line} 行：意外的缩进行 {raw_line}。frontmatter 中请使用平铺的 key: value 或 '- item' 列表。"
+fm_invalid_yaml_line = "第 {line} 行：无效的 YAML 行 {raw_line}。"
+fm_aliases_must_be_list = "aliases 必须是字符串列表。"
+fm_description_must_be_string = "description 必须是单行字符串，不能是列表。"
+fm_unclosed = "YAML frontmatter 未闭合：缺少结束分隔线 '---'。"
+fm_unclosed_short = "frontmatter 未闭合"
 fm_missing = '''
-Missing YAML frontmatter. Start the file with:
+缺少 YAML frontmatter，请在文件开头加上：
 ---
 aliases:
-  - <name or ID>
-description: <one-line summary>
+  - 名称或 ID
+description: 一句话摘要
 ---
 '''

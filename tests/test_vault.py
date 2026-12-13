@@ -95,7 +95,7 @@ class MemoryVaultTest(unittest.TestCase):
 
     def test_read_directory_generates_live_frontmatter_index(self) -> None:
         root_out = self.vault.read("")
-        self.assertIn("# Directory: /", root_out)
+        self.assertIn("# 目录：/", root_out)
         self.assertIn("根目录仅放规则", root_out)
         self.assertIn("| [[user/INDEX]] | 用户, 群友 | 我记得的用户 |", root_out)
         self.assertIn("| [[group]] | 糖氏三摆手, 123456 | QQ群聊汇总 |", root_out)
@@ -103,19 +103,19 @@ class MemoryVaultTest(unittest.TestCase):
         self.assertNotIn("## Entries", root_out)
 
         user_out = self.vault.read("user")
-        self.assertIn("# Directory: user", user_out)
-        self.assertIn("Aliases: 用户, 群友", user_out)
+        self.assertIn("# 目录：user", user_out)
+        self.assertIn("别名：用户, 群友", user_out)
         self.assertIn("每位群友单独建一篇笔记。", user_out)
         self.assertIn("| [[kernschmelze]] | kernschmelze, 10001 | 测试用户 |", user_out)
 
         # Explicit INDEX.md read returns raw frontmatter for patching
         raw_user_idx = self.vault.read("user/INDEX.md")
-        self.assertIn("# File: user/INDEX.md", raw_user_idx)
+        self.assertIn("# 文件：user/INDEX.md", raw_user_idx)
         self.assertIn("---", raw_user_idx)
 
         # Truncation when max_entries is smaller than child count
         capped = self.vault.read("", max_entries=1)
-        self.assertIn("Showing 1 of 2 entries", capped)
+        self.assertIn("仅展示前 1 条，共 2 条", capped)
 
     def test_path_escape_and_hidden_blocked(self) -> None:
         with self.assertRaises(VaultError):
@@ -139,7 +139,7 @@ class MemoryVaultTest(unittest.TestCase):
 
     def test_patch_validates_frontmatter(self) -> None:
         msg = self.vault.patch("group.md", "QQ群: 123456", "QQ群: 123456\n梗: 测试梗")
-        self.assertIn("Patched 'group.md'", msg)
+        self.assertIn("已局部修改「group.md」", msg)
         self.assertIn("梗: 测试梗", (self.root / "group.md").read_text(encoding="utf-8"))
 
         # Reject breaking YAML frontmatter via patch
@@ -172,7 +172,7 @@ class MemoryVaultTest(unittest.TestCase):
             self.vault.write("user/aliceSmith.md", "# Missing frontmatter\n")
 
         msg = self.vault.write("user/aliceSmith.md", valid_note)
-        self.assertIn("Created 'user/aliceSmith.md'", msg)
+        self.assertIn("已新建「user/aliceSmith.md」", msg)
         # Live index immediately reflects the new file without touching user/INDEX.md
         self.assertIn("| [[aliceSmith]] | Alice | 新群友 |", self.vault.read("user"))
 
@@ -308,23 +308,25 @@ class MemoryVaultTest(unittest.TestCase):
         self.assertFalse(empty_dir.exists())
 
     def test_backlinks_appended_on_read_and_after_move(self) -> None:
+        banner = self.vault.prompts.messages["backlinks_banner"]
+
         # user/kernschmelze.md links to group.md twice on the same line -> deduplicated to 1 hit
         group_out = self.vault.read("group.md")
-        self.assertIn("[Auto-generated Backlinks", group_out)
+        self.assertIn(banner, group_out)
         self.assertIn("- user/kernschmelze.md:8 |", group_out)
         self.assertEqual(group_out.count("user/kernschmelze.md:8"), 1)
 
         # Opting out hides the backlinks block
         group_plain = self.vault.read("group.md", include_backlinks=False)
-        self.assertNotIn("[Auto-generated Backlinks", group_plain)
+        self.assertNotIn(banner, group_plain)
 
         # Note with zero incoming links omits backlinks section completely
         kern_out = self.vault.read("user/kernschmelze.md")
-        self.assertNotIn("[Auto-generated Backlinks", kern_out)
+        self.assertNotIn(banner, kern_out)
 
         # Self-links do not show up as backlinks
         self.vault.patch("user/kernschmelze.md", "三摆手]]", "三摆手]] [[kernschmelze#self]] [[#top]]")
-        self.assertNotIn("[Auto-generated Backlinks", self.vault.read("user/kernschmelze.md"))
+        self.assertNotIn(banner, self.vault.read("user/kernschmelze.md"))
 
         # Relative [[INDEX]] inside user/ targets user/INDEX.md, NOT root INDEX.md
         self.vault.write(
@@ -333,7 +335,7 @@ class MemoryVaultTest(unittest.TestCase):
         )
         self.assertNotIn("user/alice.md", self.vault.read(""))
         user_dir_out = self.vault.read("user")
-        self.assertIn("[Auto-generated Backlinks", user_dir_out)
+        self.assertIn(banner, user_dir_out)
         self.assertIn("- user/alice.md:6 |", user_dir_out)
         kern_out2 = self.vault.read("user/kernschmelze.md")
         self.assertIn("- user/alice.md:6 |", kern_out2)
@@ -341,13 +343,13 @@ class MemoryVaultTest(unittest.TestCase):
         # After moving group.md -> group/INDEX.md, reading directory 'group' still shows backlinks
         self.vault.move("group.md", "group/INDEX.md")
         promoted_dir_out = self.vault.read("group")
-        self.assertIn("[Auto-generated Backlinks", promoted_dir_out)
+        self.assertIn(banner, promoted_dir_out)
         self.assertIn("- user/kernschmelze.md:8 |", promoted_dir_out)
 
         # Passing backlinks banner into mem_patch produces a helpful error hint
         with self.assertRaises(VaultError) as ctx:
-            self.vault.patch("group/INDEX.md", "[Auto-generated Backlinks", "")
-        self.assertIn("read-only", str(ctx.exception))
+            self.vault.patch("group/INDEX.md", banner, "")
+        self.assertIn("只读", str(ctx.exception))
 
         # Capping backlinks shows truncation footer
         capped_vault = MemoryVault(self.root, max_backlinks=1)
@@ -356,24 +358,25 @@ class MemoryVaultTest(unittest.TestCase):
             "---\naliases: [Bob]\ndescription: test\n---\n\n也提到了 [[kernschmelze]]\n",
         )
         kern_capped = capped_vault.read("user/kernschmelze.md")
-        self.assertIn("Showing 1 of 2 backlinks", kern_capped)
+        self.assertIn("仅展示前 1 条，共 2 条反向链接", kern_capped)
 
     def test_bundled_template_is_valid(self) -> None:
         template_dir = Path(__file__).resolve().parents[1] / "template"
         template_vault = MemoryVault(template_dir)
+        banner = template_vault.prompts.messages["backlinks_banner"]
         root_out = template_vault.read("")
         self.assertIn("[[user/INDEX]]", root_out)
         self.assertIn("[[group]]", root_out)
         self.assertIn("[[concept]]", root_out)
-        self.assertNotIn("frontmatter warning", root_out)
+        self.assertNotIn("frontmatter 警告", root_out)
         user_out = template_vault.read("user")
         self.assertIn("[[exampleUser]]", user_out)
-        self.assertNotIn("frontmatter warning", user_out)
+        self.assertNotIn("frontmatter 警告", user_out)
         group_out = template_vault.read("group")
-        self.assertIn("[Auto-generated Backlinks", group_out)
+        self.assertIn(banner, group_out)
         self.assertIn("user/INDEX.md", group_out)
         example_out = template_vault.read("user/exampleUser")
-        self.assertIn("[Auto-generated Backlinks", example_out)
+        self.assertIn(banner, example_out)
         self.assertIn("group.md", example_out)
 
 
