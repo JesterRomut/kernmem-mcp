@@ -68,9 +68,9 @@ mem-mcp --root /path/to/oz_mem
 | `--transport`             | `MEM_MCP_TRANSPORT`                | `stdio`              | `stdio` / `sse` / `streamable-http`                      |
 | `--host` / `--port`       | `MEM_MCP_HOST` / `MEM_MCP_PORT`    | `127.0.0.1` / `8765` | HTTP/SSE 绑定地址与端口                                  |
 
-### 自定义提示词（`prompts.toml`）
+### 自定义提示词与返回文案（`prompts.toml`）
 
-服务端 `instructions`、资源描述与 7 个工具的说明全部抽离在 [`prompts.toml`](prompts.toml) 中（使用 Python 标准库 `tomllib`，零额外依赖，支持三单引号 `'''...'''` 原样多行文本）：
+所有发给 LLM 的文本——包括 `[server]` 的 `instructions`、`[resources]` 与 `[tools]` 描述、`[messages]` 工具返回结果/索引表/反链横幅，以及 `[errors]` 报错与护栏提示——全部抽离在 [`prompts.toml`](prompts.toml) 中（使用 Python 标准库 `tomllib`，零额外依赖，支持三单引号 `'''...'''` 原样多行文本和 `{var}` 模板变量，启动时会自动校验键名与占位符拼写）：
 
 - **直接修改**：编辑 `mem_mcp/prompts.toml` 即可生效（需重启 MCP 进程）。
 - **外置局部覆盖**：不想改动仓库默认文件时，可在别处新建一个 TOML，只写需要覆盖的字段，并通过 `--prompts /path/to/my_prompts.toml`（或环境变量 `MEM_MCP_PROMPTS`）加载，未写字段自动沿用默认配置。

@@ -1,9 +1,10 @@
-"""TOML-backed prompt configuration loader for mem-mcp."""
+"""TOML-backed prompt and message template configuration loader for mem-mcp."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import string
 import tomllib
 from typing import Any
 
@@ -18,7 +19,103 @@ TOOL_NAMES = (
 )
 RESOURCE_NAMES = ("root_index",)
 SERVER_KEYS = ("instructions", "append_root_view", "root_view_max_chars", "root_view_heading")
-TOP_LEVEL_SECTIONS = ("server", "resources", "tools")
+TOP_LEVEL_SECTIONS = ("server", "resources", "tools", "messages", "errors")
+
+MESSAGE_PLACEHOLDERS: dict[str, frozenset[str]] = {
+    "error_prefix": frozenset({"error"}),
+    "dir_header": frozenset({"path"}),
+    "dir_aliases": frozenset({"aliases"}),
+    "dir_description": frozenset({"description"}),
+    "dir_missing_index": frozenset(),
+    "file_header": frozenset({"path"}),
+    "file_empty": frozenset(),
+    "index_heading": frozenset(),
+    "index_empty": frozenset(),
+    "index_table_header": frozenset(),
+    "index_table_separator": frozenset(),
+    "index_missing_note": frozenset(),
+    "index_truncated": frozenset({"shown", "total"}),
+    "frontmatter_warning": frozenset({"warning"}),
+    "backlinks_banner": frozenset(),
+    "backlinks_item": frozenset({"path", "line", "text"}),
+    "backlinks_truncated": frozenset({"shown", "total"}),
+    "tree_missing_index": frozenset(),
+    "search_no_matches": frozenset({"query"}),
+    "search_path_match": frozenset(),
+    "search_hit": frozenset({"path", "line", "text"}),
+    "patch_done": frozenset({"path", "count"}),
+    "write_created": frozenset({"path"}),
+    "write_overwrote": frozenset({"path"}),
+    "missing_indexes_reminder": frozenset({"paths"}),
+    "move_done": frozenset({"old_path", "new_path"}),
+    "delete_done": frozenset({"path", "trash_path"}),
+    "delete_empty_dir_done": frozenset({"path"}),
+    "removed_empty_dir": frozenset({"path"}),
+    "redirected_links": frozenset({"target"}),
+    "updated_links_header": frozenset(),
+    "updated_links_item": frozenset({"path", "count"}),
+    "no_links_updated": frozenset(),
+}
+
+ERROR_PLACEHOLDERS: dict[str, frozenset[str]] = {
+    "path_empty": frozenset(),
+    "invalid_dir_name": frozenset({"segment"}),
+    "file_must_be_md": frozenset({"filename"}),
+    "invalid_file_name": frozenset({"filename"}),
+    "invalid_relative_path": frozenset({"path"}),
+    "hidden_path_denied": frozenset({"path"}),
+    "path_escapes_root": frozenset({"path"}),
+    "path_not_found": frozenset({"path"}),
+    "max_entries_invalid": frozenset(),
+    "max_depth_invalid": frozenset(),
+    "max_results_invalid": frozenset(),
+    "search_query_empty": frozenset(),
+    "search_invalid_regex": frozenset({"error"}),
+    "patch_old_text_empty": frozenset(),
+    "patch_dir_missing_index": frozenset({"path"}),
+    "patch_not_found": frozenset({"path"}),
+    "patch_backlinks_hint": frozenset(),
+    "patch_multiple_matches": frozenset({"count", "path"}),
+    "write_target_is_dir": frozenset({"path"}),
+    "write_exists_non_empty": frozenset({"path"}),
+    "move_root_forbidden": frozenset(),
+    "move_root_index_forbidden": frozenset(),
+    "move_dst_empty": frozenset(),
+    "move_same_path": frozenset({"path"}),
+    "move_dir_into_self": frozenset({"src", "dst"}),
+    "move_dst_exists": frozenset({"dst"}),
+    "move_unsupported_type": frozenset(),
+    "move_dst_is_dir": frozenset({"dst", "filename"}),
+    "move_demote_non_empty": frozenset({"src", "dst", "dir_path", "entries"}),
+    "delete_root_forbidden": frozenset(),
+    "delete_dir_non_empty": frozenset({"path", "entries"}),
+    "delete_dir_more_suffix": frozenset({"more"}),
+    "delete_redirect_only_for_file": frozenset(),
+    "delete_root_index_forbidden": frozenset(),
+    "delete_unsupported_type": frozenset(),
+    "delete_redirect_dir_missing_index": frozenset({"path"}),
+    "delete_redirect_same_file": frozenset(),
+    "delete_blocked_by_backlinks_header": frozenset({"path", "total"}),
+    "delete_blocked_by_backlinks_more": frozenset({"more"}),
+    "delete_blocked_by_backlinks_hint": frozenset(),
+    "invalid_frontmatter": frozenset({"path", "error"}),
+    "fm_unclosed_double_quote": frozenset({"line"}),
+    "fm_unclosed_single_quote": frozenset({"line"}),
+    "fm_unquoted_colon": frozenset({"line", "value"}),
+    "fm_malformed_inline_list": frozenset({"line", "value"}),
+    "fm_empty_inline_list_item": frozenset({"line"}),
+    "fm_unclosed_quote_in_list": frozenset({"line"}),
+    "fm_list_item_without_key": frozenset({"line"}),
+    "fm_unexpected_indent": frozenset({"line", "raw_line"}),
+    "fm_invalid_yaml_line": frozenset({"line", "raw_line"}),
+    "fm_aliases_must_be_list": frozenset(),
+    "fm_description_must_be_string": frozenset(),
+    "fm_unclosed": frozenset(),
+    "fm_unclosed_short": frozenset(),
+    "fm_missing": frozenset(),
+}
+
+_FORMATTER = string.Formatter()
 
 
 def _resolve_default_prompts_path() -> Path:
@@ -46,6 +143,46 @@ class PromptConfig:
     root_view_heading: str
     resources: dict[str, str]
     tools: dict[str, str]
+    messages: dict[str, str]
+    errors: dict[str, str]
+
+    def render_message(self, key: str, /, **kwargs: Any) -> str:
+        """Render a template from [messages] using {var} placeholders."""
+        return self.messages[key].format_map(kwargs)
+
+    def render_error(self, key: str, /, **kwargs: Any) -> str:
+        """Render a template from [errors] using {var} placeholders."""
+        return self.errors[key].format_map(kwargs)
+
+
+def _validate_template_placeholders(
+    template: str,
+    allowed: frozenset[str],
+    *,  # keyword-only
+    section: str,
+    key: str,
+    source: Path,
+) -> None:
+    try:
+        parsed = list(_FORMATTER.parse(template))
+    except ValueError as exc:
+        raise PromptConfigError(
+            f"Invalid format string in [{section}].{key} of '{source}': {exc}. "
+            "Escape literal braces as '{{' and '}}'."
+        ) from exc
+
+    unknown: list[str] = []
+    for _, field_name, _, _ in parsed:
+        if field_name is None:
+            continue
+        if field_name == "" or "." in field_name or "[" in field_name or field_name not in allowed:
+            unknown.append(field_name or "<empty>")
+    if unknown:
+        allowed_text = ", ".join(sorted(allowed)) if allowed else "(none)"
+        raise PromptConfigError(
+            f"Invalid placeholder(s) in [{section}].{key} of '{source}': "
+            f"{', '.join(unknown)}. Allowed placeholders: {allowed_text}."
+        )
 
 
 def _load_toml_file(file_path: Path) -> dict[str, Any]:
@@ -60,6 +197,42 @@ def _load_toml_file(file_path: Path) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise PromptConfigError(f"Prompts config '{file_path}' must be a TOML table.")
     return data
+
+
+def _apply_string_section(
+    dest: dict[str, str],
+    overlay: dict[str, Any],
+    *,  # keyword-only
+    section: str,
+    allowed_keys: tuple[str, ...] | dict[str, frozenset[str]],
+    placeholder_schema: dict[str, frozenset[str]] | None,
+    source: Path,
+) -> None:
+    if section not in overlay:
+        return
+    tbl = overlay[section]
+    if not isinstance(tbl, dict):
+        raise PromptConfigError(f"[{section}] in '{source}' must be a TOML table.")
+    allowed_set = set(allowed_keys)
+    unknown = sorted(set(tbl.keys()) - allowed_set)
+    if unknown:
+        raise PromptConfigError(
+            f"Unknown key(s) under [{section}] in '{source}': {', '.join(unknown)}. "
+            f"Allowed keys: {', '.join(sorted(allowed_set))}."
+        )
+    for key, val in tbl.items():
+        if not isinstance(val, str):
+            raise PromptConfigError(f"[{section}].{key} in '{source}' must be a string.")
+        cleaned = val.strip()
+        if placeholder_schema is not None:
+            _validate_template_placeholders(
+                cleaned,
+                placeholder_schema[key],
+                section=section,
+                key=key,
+                source=source,
+            )
+        dest[key] = cleaned
 
 
 def _apply_overlay(state: dict[str, Any], overlay: dict[str, Any], source: Path) -> None:
@@ -107,35 +280,38 @@ def _apply_overlay(state: dict[str, Any], overlay: dict[str, Any], source: Path)
                 )
             state["root_view_heading"] = val.strip()
 
-    if "resources" in overlay:
-        res_tbl = overlay["resources"]
-        if not isinstance(res_tbl, dict):
-            raise PromptConfigError(f"[resources] in '{source}' must be a TOML table.")
-        unknown_res = sorted(set(res_tbl.keys()) - set(RESOURCE_NAMES))
-        if unknown_res:
-            raise PromptConfigError(
-                f"Unknown key(s) under [resources] in '{source}': {', '.join(unknown_res)}. "
-                f"Allowed keys: {', '.join(RESOURCE_NAMES)}."
-            )
-        for key, val in res_tbl.items():
-            if not isinstance(val, str):
-                raise PromptConfigError(f"[resources].{key} in '{source}' must be a string.")
-            state["resources"][key] = val.strip()
-
-    if "tools" in overlay:
-        tools_tbl = overlay["tools"]
-        if not isinstance(tools_tbl, dict):
-            raise PromptConfigError(f"[tools] in '{source}' must be a TOML table.")
-        unknown_tools = sorted(set(tools_tbl.keys()) - set(TOOL_NAMES))
-        if unknown_tools:
-            raise PromptConfigError(
-                f"Unknown key(s) under [tools] in '{source}': {', '.join(unknown_tools)}. "
-                f"Allowed keys: {', '.join(TOOL_NAMES)}."
-            )
-        for key, val in tools_tbl.items():
-            if not isinstance(val, str):
-                raise PromptConfigError(f"[tools].{key} in '{source}' must be a string.")
-            state["tools"][key] = val.strip()
+    _apply_string_section(
+        state["resources"],
+        overlay,
+        section="resources",
+        allowed_keys=RESOURCE_NAMES,
+        placeholder_schema=None,
+        source=source,
+    )
+    _apply_string_section(
+        state["tools"],
+        overlay,
+        section="tools",
+        allowed_keys=TOOL_NAMES,
+        placeholder_schema=None,
+        source=source,
+    )
+    _apply_string_section(
+        state["messages"],
+        overlay,
+        section="messages",
+        allowed_keys=MESSAGE_PLACEHOLDERS,
+        placeholder_schema=MESSAGE_PLACEHOLDERS,
+        source=source,
+    )
+    _apply_string_section(
+        state["errors"],
+        overlay,
+        section="errors",
+        allowed_keys=ERROR_PLACEHOLDERS,
+        placeholder_schema=ERROR_PLACEHOLDERS,
+        source=source,
+    )
 
 
 def _validate_complete(state: dict[str, Any], source: Path) -> None:
@@ -149,6 +325,12 @@ def _validate_complete(state: dict[str, Any], source: Path) -> None:
     for key in TOOL_NAMES:
         if key not in state["tools"]:
             missing.append(f"tools.{key}")
+    for key in MESSAGE_PLACEHOLDERS:
+        if key not in state["messages"]:
+            missing.append(f"messages.{key}")
+    for key in ERROR_PLACEHOLDERS:
+        if key not in state["errors"]:
+            missing.append(f"errors.{key}")
     if missing:
         raise PromptConfigError(
             f"Missing required prompt config key(s) after loading '{source}': "
@@ -173,6 +355,8 @@ def load_prompts(
     state: dict[str, Any] = {
         "resources": {},
         "tools": {},
+        "messages": {},
+        "errors": {},
     }
     _apply_overlay(state, _load_toml_file(base_path), base_path)
 
@@ -192,4 +376,6 @@ def load_prompts(
         root_view_heading=state["root_view_heading"],
         resources=state["resources"],
         tools=state["tools"],
+        messages=state["messages"],
+        errors=state["errors"],
     )

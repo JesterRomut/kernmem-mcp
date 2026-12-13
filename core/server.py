@@ -44,14 +44,15 @@ def create_server(
     max_backlinks: int = 20,
     prompts_path: str | Path | None = None,
 ) -> MCPServer:
+    prompts = load_prompts(prompts_path)
     vault = MemoryVault(
         root=root,
         strict_naming=strict_naming,
         strict_frontmatter=strict_frontmatter,
         max_index_entries=max_index_entries,
         max_backlinks=max_backlinks,
+        prompts=prompts,
     )
-    prompts = load_prompts(prompts_path)
     mcp = MCPServer(
         name="mem-mcp",
         version=__version__,
@@ -65,6 +66,17 @@ def create_server(
         destructive_hint=True,
         open_world_hint=False,
     )
+
+    def _format_error(exc: VaultError) -> str:
+        return prompts.render_message("error_prefix", error=exc)
+
+    def _append_updated_links(lines: list[str], updated_links: list[tuple[str, int]]) -> None:
+        if updated_links:
+            lines.append(prompts.render_message("updated_links_header"))
+            for rel, count in updated_links:
+                lines.append(prompts.render_message("updated_links_item", path=rel, count=count))
+        else:
+            lines.append(prompts.render_message("no_links_updated"))
 
     @mcp.resource(
         "memory://index",
@@ -88,7 +100,7 @@ def create_server(
                 include_backlinks=include_backlinks,
             )
         except VaultError as exc:
-            return f"Error: {exc}"
+            return _format_error(exc)
 
     @mcp.tool(description=prompts.tools["mem_search"], annotations=read_only_annotations)
     def mem_search(
@@ -100,10 +112,13 @@ def create_server(
         try:
             hits = vault.search(query=query, path=path, regex=regex, max_results=max_results)
         except VaultError as exc:
-            return f"Error: {exc}"
+            return _format_error(exc)
         if not hits:
-            return f"No matches found for {query!r}."
-        lines = [f"{h.path}:{h.line}: {h.text}" for h in hits]
+            return prompts.render_message("search_no_matches", query=query)
+        lines = [
+            prompts.render_message("search_hit", path=h.path, line=h.line, text=h.text)
+            for h in hits
+        ]
         return "\n".join(lines)
 
     @mcp.tool(description=prompts.tools["mem_patch"], annotations=write_annotations)
@@ -121,7 +136,7 @@ def create_server(
                 replace_all=replace_all,
             )
         except VaultError as exc:
-            return f"Error: {exc}"
+            return _format_error(exc)
 
     @mcp.tool(description=prompts.tools["mem_write"], annotations=write_annotations)
     def mem_write(
@@ -132,27 +147,29 @@ def create_server(
         try:
             return vault.write(path=path, content=content, overwrite=overwrite)
         except VaultError as exc:
-            return f"Error: {exc}"
+            return _format_error(exc)
 
     @mcp.tool(description=prompts.tools["mem_move"], annotations=write_annotations)
     def mem_move(src: str, dst: str) -> str:
         try:
             result = vault.move(src=src, dst=dst)
         except VaultError as exc:
-            return f"Error: {exc}"
-        lines = [f"Moved '{result.old_path}' -> '{result.new_path}'."]
+            return _format_error(exc)
+        lines = [
+            prompts.render_message(
+                "move_done", old_path=result.old_path, new_path=result.new_path
+            )
+        ]
         if result.removed_empty_dir:
-            lines.append(f"Removed now-empty directory '{result.removed_empty_dir}/'.")
-        if result.updated_links:
-            lines.append("Updated wikilinks:")
-            for rel, count in result.updated_links:
-                lines.append(f"- {rel} ({count} link(s))")
-        else:
-            lines.append("No wikilinks needed updating.")
+            lines.append(
+                prompts.render_message("removed_empty_dir", path=result.removed_empty_dir)
+            )
+        _append_updated_links(lines, result.updated_links)
         if result.missing_indexes:
             lines.append(
-                "Reminder: create missing directory overview file(s): "
-                + ", ".join(result.missing_indexes)
+                prompts.render_message(
+                    "missing_indexes_reminder", paths=", ".join(result.missing_indexes)
+                )
             )
         return "\n".join(lines)
 
@@ -165,21 +182,26 @@ def create_server(
         try:
             result = vault.delete(path=path, redirect_to=redirect_to, force=force)
         except VaultError as exc:
-            return f"Error: {exc}"
+            return _format_error(exc)
         if result.trash_path:
-            lines = [f"Deleted '{result.deleted_path}' (moved to '{result.trash_path}')."]
+            lines = [
+                prompts.render_message(
+                    "delete_done", path=result.deleted_path, trash_path=result.trash_path
+                )
+            ]
         else:
-            lines = [f"Removed empty directory '{result.deleted_path}'."]
+            lines = [
+                prompts.render_message("delete_empty_dir_done", path=result.deleted_path)
+            ]
         if result.removed_empty_dir:
-            lines.append(f"Removed now-empty directory '{result.removed_empty_dir}/'.")
+            lines.append(
+                prompts.render_message("removed_empty_dir", path=result.removed_empty_dir)
+            )
         if result.redirected_to:
-            lines.append(f"Redirected incoming links to '{result.redirected_to}'.")
-            if result.updated_links:
-                lines.append("Updated wikilinks:")
-                for rel, count in result.updated_links:
-                    lines.append(f"- {rel} ({count} link(s))")
-            else:
-                lines.append("No wikilinks needed updating.")
+            lines.append(
+                prompts.render_message("redirected_links", target=result.redirected_to)
+            )
+            _append_updated_links(lines, result.updated_links)
         return "\n".join(lines)
 
     @mcp.tool(description=prompts.tools["mem_tree"], annotations=read_only_annotations)
@@ -187,7 +209,7 @@ def create_server(
         try:
             return vault.list_tree(path=path, max_depth=max_depth)
         except VaultError as exc:
-            return f"Error: {exc}"
+            return _format_error(exc)
 
     return mcp
 

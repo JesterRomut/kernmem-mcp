@@ -1,4 +1,4 @@
-"""Unit tests for core.prompts TOML configuration loading."""
+"""Unit tests for core.prompts TOML configuration loading and placeholder validation."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ import unittest
 
 from core.prompts import (
     DEFAULT_PROMPTS_PATH,
+    ERROR_PLACEHOLDERS,
+    MESSAGE_PLACEHOLDERS,
     PromptConfigError,
     RESOURCE_NAMES,
     TOOL_NAMES,
@@ -24,6 +26,8 @@ class PromptConfigTest(unittest.TestCase):
         self.assertEqual(cfg.root_view_max_chars, 3000)
         self.assertEqual(set(cfg.tools.keys()), set(TOOL_NAMES))
         self.assertEqual(set(cfg.resources.keys()), set(RESOURCE_NAMES))
+        self.assertEqual(set(cfg.messages.keys()), set(MESSAGE_PLACEHOLDERS.keys()))
+        self.assertEqual(set(cfg.errors.keys()), set(ERROR_PLACEHOLDERS.keys()))
         for name in TOOL_NAMES:
             self.assertTrue(cfg.tools[name], f"Empty description for {name}")
 
@@ -39,16 +43,32 @@ class PromptConfigTest(unittest.TestCase):
                 "自定义规则第二行\n"
                 "'''\n\n"
                 "[tools]\n"
-                "mem_delete = '''自定义删除说明'''\n",
+                "mem_delete = '''自定义删除说明'''\n\n"
+                "[messages]\n"
+                "backlinks_banner = '[自动反链 — 只读]'\n"
+                "removed_empty_dir = '已清理空目录：{path}/'\n\n"
+                "[errors]\n"
+                "path_not_found = '找不到记忆：{path}'\n",
                 encoding="utf-8",
             )
             cfg = load_prompts(custom)
             self.assertEqual(cfg.instructions, "自定义规则第一行\n自定义规则第二行")
             self.assertFalse(cfg.append_root_view)
             self.assertEqual(cfg.tools["mem_delete"], "自定义删除说明")
+            self.assertEqual(cfg.messages["backlinks_banner"], "[自动反链 — 只读]")
+            self.assertEqual(
+                cfg.render_message("removed_empty_dir", path="group"),
+                "已清理空目录：group/",
+            )
+            self.assertEqual(
+                cfg.render_error("path_not_found", path="foo.md"),
+                "找不到记忆：foo.md",
+            )
             # Unspecified entries stay at default
             self.assertEqual(cfg.tools["mem_read"], default_cfg.tools["mem_read"])
             self.assertEqual(cfg.resources["root_index"], default_cfg.resources["root_index"])
+            self.assertEqual(cfg.messages["move_done"], default_cfg.messages["move_done"])
+            self.assertEqual(cfg.errors["path_empty"], default_cfg.errors["path_empty"])
 
     def test_validation_errors(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -76,6 +96,25 @@ class PromptConfigTest(unittest.TestCase):
             with self.assertRaises(PromptConfigError):
                 load_prompts(bad_section)
 
+            # Unknown placeholder typo in [messages] or [errors] caught at startup
+            bad_placeholder = Path(tmp) / "bad_placeholder.toml"
+            bad_placeholder.write_text(
+                "[messages]\nmove_done = 'Moved {old_ptha} -> {new_path}'\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(PromptConfigError) as ctx_ph:
+                load_prompts(bad_placeholder)
+            self.assertIn("old_ptha", str(ctx_ph.exception))
+
+            # Unescaped single brace in [errors] caught at startup
+            bad_brace = Path(tmp) / "bad_brace.toml"
+            bad_brace.write_text(
+                "[errors]\npath_empty = 'Bad { brace'\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(PromptConfigError):
+                load_prompts(bad_brace)
+
             with self.assertRaises(PromptConfigError):
                 load_prompts(default_path=missing)
 
@@ -88,6 +127,8 @@ class PromptConfigTest(unittest.TestCase):
             with self.assertRaises(PromptConfigError) as ctx:
                 load_prompts(default_path=incomplete_default)
             self.assertIn("tools.mem_read", str(ctx.exception))
+            self.assertIn("messages.backlinks_banner", str(ctx.exception))
+            self.assertIn("errors.path_not_found", str(ctx.exception))
 
 
 if __name__ == "__main__":

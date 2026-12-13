@@ -1,5 +1,7 @@
-# mem-mcp 提示词配置文件（TOML）
+# mem-mcp 提示词与返回文案配置文件（TOML）
+# - 所有发给 LLM 的文本（服务端 instructions、工具/资源描述、返回结果文案、报错提示）均集中在此管理。
 # - 多行文本建议使用三单引号 '''...'''，原样保留换行与引号，无需转义。
+# - 模板变量使用 {var} 占位符（如需输出字面花括号请写 {{ 和 }}）；启动时会自动校验占位符拼写。
 # - 可以直接编辑本文件；也可以新建自定义 TOML 文件，通过 --prompts 或环境变量 MEM_MCP_PROMPTS 加载。
 # - 自定义文件支持「局部覆盖」：只写你想改的字段即可，未写的字段自动沿用默认配置。
 
@@ -116,4 +118,131 @@ Display a compact tree of directories and Markdown files in the memory vault.
 Args:
     path: Optional subdirectory to inspect (default "" for vault root).
     max_depth: Maximum folder depth to display (default 3).
+'''
+
+[messages]
+# 工具调用结果、阅读视图、索引表与反向链接文案（支持 {var} 占位符）
+error_prefix = "Error: {error}"
+
+# mem_read 目录与文件视图
+dir_header = "# Directory: {path}"
+dir_aliases = "Aliases: {aliases}"
+dir_description = "Description: {description}"
+dir_missing_index = "(missing INDEX.md in this directory)"
+file_header = "# File: {path}"
+file_empty = "(empty)"
+
+# 目录实时索引表
+index_heading = "## Index"
+index_empty = "(no child notes or subdirectories yet)"
+index_table_header = "| 路径 | 别名 | 描述 |"
+index_table_separator = "| --- | --- | --- |"
+index_missing_note = "(missing INDEX.md)"
+index_truncated = "*(Showing {shown} of {total} entries. Use mem_search to find specific entries.)*"
+frontmatter_warning = "[frontmatter warning: {warning}]"
+
+# 自动反向链接（Backlinks）
+backlinks_banner = "[Auto-generated Backlinks — read-only, not part of file content]"
+backlinks_item = "- {path}:{line} | {text}"
+backlinks_truncated = "*(Showing {shown} of {total} backlinks. Use mem_search to find more.)*"
+
+# mem_tree
+tree_missing_index = "[missing INDEX.md]"
+
+# mem_search
+search_no_matches = "No matches found for '{query}'."
+search_path_match = "[path match]"
+search_hit = "{path}:{line}: {text}"
+
+# mem_patch / mem_write
+patch_done = "Patched '{path}' ({count} replacement(s))."
+write_created = "Created '{path}'."
+write_overwrote = "Overwrote '{path}'."
+missing_indexes_reminder = "Reminder: create missing directory overview file(s): {paths}"
+
+# mem_move / mem_delete
+move_done = "Moved '{old_path}' -> '{new_path}'."
+delete_done = "Deleted '{path}' (moved to '{trash_path}')."
+delete_empty_dir_done = "Removed empty directory '{path}'."
+removed_empty_dir = "Removed now-empty directory '{path}/'."
+redirected_links = "Redirected incoming links to '{target}'."
+updated_links_header = "Updated wikilinks:"
+updated_links_item = "- {path} ({count} link(s))"
+no_links_updated = "No wikilinks needed updating."
+
+[errors]
+# 校验失败或护栏拦截时返回给 LLM 的错误提示（支持 {var} 占位符）
+path_empty = "Path cannot be empty."
+invalid_dir_name = "Directory name '{segment}' must be lowerCamelCase ASCII (matching ^[a-z][a-zA-Z0-9]*$)."
+file_must_be_md = "Memory file '{filename}' must end with '.md'."
+invalid_file_name = '''File name '{filename}' must be 'INDEX.md' or lowerCamelCase ASCII (matching ^[a-z][a-zA-Z0-9]*\.md$).'''
+invalid_relative_path = "Invalid relative path: '{path}'"
+hidden_path_denied = "Access to hidden path is not allowed: '{path}'"
+path_escapes_root = "Path escapes vault root: '{path}'"
+path_not_found = "Memory path not found: '{path}'"
+max_entries_invalid = "max_entries must be >= 1."
+max_depth_invalid = "max_depth must be >= 1."
+max_results_invalid = "max_results must be >= 1."
+
+# mem_search 报错
+search_query_empty = "Search query cannot be empty."
+search_invalid_regex = "Invalid regular expression: {error}"
+
+# mem_patch 报错
+patch_old_text_empty = "old_text cannot be empty. Provide an exact existing snippet to replace, or use mem_write for a brand-new/empty file."
+patch_dir_missing_index = "Directory '{path}' has no INDEX.md to patch."
+patch_not_found = "old_text not found in '{path}'. Call mem_read first to inspect the exact current content."
+patch_backlinks_hint = "Note: the backlinks section is read-only and not part of the file; omit it from old_text/new_text."
+patch_multiple_matches = "old_text matched {count} times in '{path}'. Include more surrounding context for a unique match, or set replace_all=true."
+
+# mem_write 报错
+write_target_is_dir = "'{path}' is a directory. Write to '{path}/INDEX.md' instead."
+write_exists_non_empty = "File '{path}' already exists and is non-empty. Prefer mem_patch for incremental updates, or pass overwrite=true if you truly intend to replace the entire file."
+
+# mem_move 报错
+move_root_forbidden = "Cannot move the vault root directory."
+move_root_index_forbidden = "Cannot move the root INDEX.md."
+move_dst_empty = "Destination path cannot be empty."
+move_same_path = "Source and destination are the same: '{path}'"
+move_dir_into_self = "Cannot move directory '{src}' inside itself ('{dst}')."
+move_dst_exists = "Destination already exists: '{dst}'"
+move_unsupported_type = "Only .md files or directories can be moved."
+move_dst_is_dir = "Destination '{dst}' is an existing directory. Specify the full file path (e.g. '{dst}/{filename}')."
+move_demote_non_empty = "Cannot move '{src}' to '{dst}' while directory '{dir_path}/' still contains other entries: {entries}"
+
+# mem_delete 报错
+delete_root_forbidden = "Cannot delete the vault root directory."
+delete_dir_non_empty = "Cannot delete non-empty directory '{path}/' (contains: {entries}). Move or delete its files first."
+delete_dir_more_suffix = "(+{more} more)"
+delete_redirect_only_for_file = "redirect_to only applies when deleting a Markdown file."
+delete_root_index_forbidden = "Cannot delete the root INDEX.md."
+delete_unsupported_type = "Only .md files or empty directories can be deleted."
+delete_redirect_dir_missing_index = "redirect_to directory '{path}' has no INDEX.md."
+delete_redirect_same_file = "redirect_to cannot be the same file being deleted."
+delete_blocked_by_backlinks_header = "Cannot delete '{path}' because {total} backlink(s) still reference it:"
+delete_blocked_by_backlinks_more = "... and {more} more."
+delete_blocked_by_backlinks_hint = "Pass redirect_to='<target_note>' to rewrite these links (e.g. when merging notes), update the referencing notes first, or pass force=true to delete anyway."
+
+# YAML frontmatter 校验报错
+invalid_frontmatter = "Invalid frontmatter for '{path}': {error}"
+fm_unclosed_double_quote = "Line {line}: unclosed double-quoted string."
+fm_unclosed_single_quote = "Line {line}: unclosed single-quoted string."
+fm_unquoted_colon = '''Line {line}: unquoted ':' inside value {value}. Wrap the value in double quotes (e.g. description: "QQ群: 聊天群").'''
+fm_malformed_inline_list = "Line {line}: malformed inline list {value} (missing closing ']')."
+fm_empty_inline_list_item = "Line {line}: empty element in inline list."
+fm_unclosed_quote_in_list = "Line {line}: unclosed quote inside inline list."
+fm_list_item_without_key = "Line {line}: list item without a preceding key."
+fm_unexpected_indent = "Line {line}: unexpected indented line {raw_line}. Use flat key: value pairs or '- item' lists in frontmatter."
+fm_invalid_yaml_line = "Line {line}: invalid YAML line {raw_line}."
+fm_aliases_must_be_list = "'aliases' must be a YAML list of strings."
+fm_description_must_be_string = "'description' must be a single string, not a list."
+fm_unclosed = "Unclosed YAML frontmatter: missing closing '---' line."
+fm_unclosed_short = "unclosed frontmatter"
+fm_missing = '''
+Missing YAML frontmatter. Start the file with:
+---
+aliases:
+  - <name or ID>
+description: <one-line summary>
+---
 '''

@@ -137,7 +137,14 @@ class MCPServerIntegrationTest(unittest.TestCase):
                     "[resources]\n"
                     "root_index = '''Custom Root Resource Desc'''\n\n"
                     "[tools]\n"
-                    "mem_patch = '''Custom Patch Description'''\n",
+                    "mem_patch = '''Custom Patch Description'''\n\n"
+                    "[messages]\n"
+                    "backlinks_banner = '[自定义只读反链]'\n"
+                    "move_done = '已移动：{old_path} => {new_path}'\n"
+                    "search_no_matches = '啥也没搜到：{query}'\n\n"
+                    "[errors]\n"
+                    "path_not_found = '没找到文件：{path}'\n"
+                    "patch_backlinks_hint = '提示：反链区不可修改。'\n",
                     encoding="utf-8",
                 )
 
@@ -155,6 +162,33 @@ class MCPServerIntegrationTest(unittest.TestCase):
                         r for r in resources_res.resources if str(r.uri) == "memory://index"
                     )
                     self.assertEqual(root_res.description, "Custom Root Resource Desc")
+
+                    # Custom [messages] & [errors] apply to runtime tool outputs
+                    group_res = await client.call_tool("mem_read", {"path": "group"})
+                    group_text = "".join(getattr(b, "text", "") for b in group_res.content)
+                    self.assertIn("[自定义只读反链]", group_text)
+
+                    # Custom backlinks banner still triggers patch_backlinks_hint
+                    patch_res = await client.call_tool(
+                        "mem_patch",
+                        {"path": "group.md", "old_text": "[自定义只读反链]", "new_text": ""},
+                    )
+                    patch_text = "".join(getattr(b, "text", "") for b in patch_res.content)
+                    self.assertIn("提示：反链区不可修改。", patch_text)
+
+                    missing_res = await client.call_tool("mem_read", {"path": "nope.md"})
+                    missing_text = "".join(getattr(b, "text", "") for b in missing_res.content)
+                    self.assertIn("没找到文件：nope.md", missing_text)
+
+                    search_res = await client.call_tool("mem_search", {"query": "zzz_not_there"})
+                    search_text = "".join(getattr(b, "text", "") for b in search_res.content)
+                    self.assertEqual(search_text, "啥也没搜到：zzz_not_there")
+
+                    move_res = await client.call_tool(
+                        "mem_move", {"src": "concept.md", "dst": "idea.md"}
+                    )
+                    move_text = "".join(getattr(b, "text", "") for b in move_res.content)
+                    self.assertIn("已移动：concept.md => idea.md", move_text)
 
         asyncio.run(run_check())
 

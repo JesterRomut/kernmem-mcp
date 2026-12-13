@@ -5,7 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Mapping
+
+from .prompts import load_prompts
 
 KEY_LINE_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*:(.*)$")
 
@@ -21,6 +23,16 @@ class FrontmatterData:
     fields: dict[str, Any] = field(default_factory=dict)
     has_frontmatter: bool = False
     warning: str | None = None
+
+
+def _resolve_errors(errors: Mapping[str, str] | None) -> Mapping[str, str]:
+    if errors is not None:
+        return errors
+    return load_prompts().errors
+
+
+def _fmt_error(errors: Mapping[str, str], key: str, **kwargs: Any) -> str:
+    return errors[key].format_map(kwargs)
 
 
 def _strip_inline_comment(raw: str) -> str:
@@ -49,13 +61,19 @@ def _strip_inline_comment(raw: str) -> str:
     return raw.rstrip()
 
 
-def _parse_scalar(raw: str, *, strict: bool, lineno: int) -> str:
+def _parse_scalar(
+    raw: str,
+    *,
+    strict: bool,
+    lineno: int,
+    errors: Mapping[str, str],
+) -> str:
     text = _strip_inline_comment(raw.strip())
     if text == "":
         return ""
     if text.startswith('"'):
         if len(text) < 2 or not text.endswith('"'):
-            raise FrontmatterError(f"Line {lineno}: unclosed double-quoted string.")
+            raise FrontmatterError(_fmt_error(errors, "fm_unclosed_double_quote", line=lineno))
         inner = text[1:-1]
         out: list[str] = []
         i = 0
@@ -72,20 +90,27 @@ def _parse_scalar(raw: str, *, strict: bool, lineno: int) -> str:
         return "".join(out)
     if text.startswith("'"):
         if len(text) < 2 or not text.endswith("'"):
-            raise FrontmatterError(f"Line {lineno}: unclosed single-quoted string.")
+            raise FrontmatterError(_fmt_error(errors, "fm_unclosed_single_quote", line=lineno))
         return text[1:-1].replace("''", "'")
     if strict and (": " in text or text.endswith(":")):
         raise FrontmatterError(
-            f"Line {lineno}: unquoted ':' inside value {text!r}. "
-            "Wrap the value in double quotes (e.g. description: \"QQ群: 聊天群\")."
+            _fmt_error(errors, "fm_unquoted_colon", line=lineno, value=repr(text))
         )
     return text
 
 
-def _parse_flow_list(raw: str, *, strict: bool, lineno: int) -> list[str]:
+def _parse_flow_list(
+    raw: str,
+    *,
+    strict: bool,
+    lineno: int,
+    errors: Mapping[str, str],
+) -> list[str]:
     text = _strip_inline_comment(raw.strip())
     if not (text.startswith("[") and text.endswith("]")):
-        raise FrontmatterError(f"Line {lineno}: malformed inline list {text!r} (missing closing ']').")
+        raise FrontmatterError(
+            _fmt_error(errors, "fm_malformed_inline_list", line=lineno, value=repr(text))
+        )
     inner = text[1:-1].strip()
     if not inner:
         return []
@@ -118,17 +143,21 @@ def _parse_flow_list(raw: str, *, strict: bool, lineno: int) -> list[str]:
             elif ch == ",":
                 token = "".join(buf).strip()
                 if token:
-                    items.append(_parse_scalar(token, strict=strict, lineno=lineno))
+                    items.append(
+                        _parse_scalar(token, strict=strict, lineno=lineno, errors=errors)
+                    )
                 elif strict:
-                    raise FrontmatterError(f"Line {lineno}: empty element in inline list.")
+                    raise FrontmatterError(
+                        _fmt_error(errors, "fm_empty_inline_list_item", line=lineno)
+                    )
                 buf = []
             else:
                 buf.append(ch)
     if in_single or in_double:
-        raise FrontmatterError(f"Line {lineno}: unclosed quote inside inline list.")
+        raise FrontmatterError(_fmt_error(errors, "fm_unclosed_quote_in_list", line=lineno))
     tail = "".join(buf).strip()
     if tail:
-        items.append(_parse_scalar(tail, strict=strict, lineno=lineno))
+        items.append(_parse_scalar(tail, strict=strict, lineno=lineno, errors=errors))
     return items
 
 
@@ -146,7 +175,12 @@ def _split_frontmatter_lines(lines: list[str]) -> tuple[list[str] | None, int, b
     return None, 0, True
 
 
-def _parse_yaml_block(yaml_lines: list[str], *, strict: bool) -> dict[str, Any]:
+def _parse_yaml_block(
+    yaml_lines: list[str],
+    *,
+    strict: bool,
+    errors: Mapping[str, str],
+) -> dict[str, Any]:
     fields: dict[str, Any] = {}
     current_list_key: str | None = None
     idx = 0
@@ -162,10 +196,10 @@ def _parse_yaml_block(yaml_lines: list[str], *, strict: bool) -> dict[str, Any]:
             if stripped.startswith("-") and (len(stripped) == 1 or stripped[1].isspace()):
                 if current_list_key is None:
                     raise FrontmatterError(
-                        f"Line {lineno}: list item without a preceding key."
+                        _fmt_error(errors, "fm_list_item_without_key", line=lineno)
                     )
                 item_raw = stripped[1:].strip()
-                val = _parse_scalar(item_raw, strict=strict, lineno=lineno)
+                val = _parse_scalar(item_raw, strict=strict, lineno=lineno, errors=errors)
                 existing = fields.get(current_list_key)
                 if not isinstance(existing, list):
                     existing = []
@@ -176,8 +210,12 @@ def _parse_yaml_block(yaml_lines: list[str], *, strict: bool) -> dict[str, Any]:
                 continue
             if strict:
                 raise FrontmatterError(
-                    f"Line {lineno}: unexpected indented line {raw_line!r}. "
-                    "Use flat key: value pairs or '- item' lists in frontmatter."
+                    _fmt_error(
+                        errors,
+                        "fm_unexpected_indent",
+                        line=lineno,
+                        raw_line=repr(raw_line),
+                    )
                 )
             idx += 1
             continue
@@ -186,7 +224,14 @@ def _parse_yaml_block(yaml_lines: list[str], *, strict: bool) -> dict[str, Any]:
         match = KEY_LINE_RE.match(raw_line)
         if not match:
             if strict:
-                raise FrontmatterError(f"Line {lineno}: invalid YAML line {raw_line!r}.")
+                raise FrontmatterError(
+                    _fmt_error(
+                        errors,
+                        "fm_invalid_yaml_line",
+                        line=lineno,
+                        raw_line=repr(raw_line),
+                    )
+                )
             idx += 1
             continue
 
@@ -198,14 +243,23 @@ def _parse_yaml_block(yaml_lines: list[str], *, strict: bool) -> dict[str, Any]:
             fields[key] = []
             current_list_key = key
         elif rest_no_comment.startswith("["):
-            fields[key] = _parse_flow_list(rest_no_comment, strict=strict, lineno=lineno)
+            fields[key] = _parse_flow_list(
+                rest_no_comment, strict=strict, lineno=lineno, errors=errors
+            )
         else:
-            fields[key] = _parse_scalar(rest_no_comment, strict=strict, lineno=lineno)
+            fields[key] = _parse_scalar(
+                rest_no_comment, strict=strict, lineno=lineno, errors=errors
+            )
         idx += 1
     return fields
 
 
-def _extract_aliases(fields: dict[str, Any], *, strict: bool) -> list[str]:
+def _extract_aliases(
+    fields: dict[str, Any],
+    *,
+    strict: bool,
+    errors: Mapping[str, str],
+) -> list[str]:
     raw = fields.get("aliases")
     if raw is None:
         raw = fields.get("alias")
@@ -219,11 +273,16 @@ def _extract_aliases(fields: dict[str, Any], *, strict: bool) -> list[str]:
             return []
         return [val]
     if strict:
-        raise FrontmatterError("'aliases' must be a YAML list of strings.")
+        raise FrontmatterError(_fmt_error(errors, "fm_aliases_must_be_list"))
     return []
 
 
-def _extract_description(fields: dict[str, Any], *, strict: bool) -> str:
+def _extract_description(
+    fields: dict[str, Any],
+    *,
+    strict: bool,
+    errors: Mapping[str, str],
+) -> str:
     raw = fields.get("description")
     if raw is None:
         return ""
@@ -231,30 +290,39 @@ def _extract_description(fields: dict[str, Any], *, strict: bool) -> str:
         if len(raw) == 0:
             return ""
         if strict:
-            raise FrontmatterError("'description' must be a single string, not a list.")
+            raise FrontmatterError(_fmt_error(errors, "fm_description_must_be_string"))
         return " ".join(str(x).strip() for x in raw if str(x).strip())
     return str(raw).strip()
 
 
-def parse_frontmatter(text: str, *, strict: bool = False) -> tuple[FrontmatterData, str]:
+def parse_frontmatter(
+    text: str,
+    *,
+    strict: bool = False,
+    errors: Mapping[str, str] | None = None,
+) -> tuple[FrontmatterData, str]:
     """Parse YAML frontmatter and return (FrontmatterData, body_without_frontmatter)."""
+    err_map = _resolve_errors(errors)
     norm = text.replace("\r\n", "\n")
     lines = norm.split("\n")
     yaml_lines, body_start, unclosed = _split_frontmatter_lines(lines)
     if unclosed:
         if strict:
-            raise FrontmatterError("Unclosed YAML frontmatter: missing closing '---' line.")
+            raise FrontmatterError(_fmt_error(err_map, "fm_unclosed"))
         return (
-            FrontmatterData(has_frontmatter=True, warning="unclosed frontmatter"),
+            FrontmatterData(
+                has_frontmatter=True,
+                warning=_fmt_error(err_map, "fm_unclosed_short"),
+            ),
             norm,
         )
     if yaml_lines is None:
         return FrontmatterData(has_frontmatter=False), norm
 
     try:
-        fields = _parse_yaml_block(yaml_lines, strict=strict)
-        aliases = _extract_aliases(fields, strict=strict)
-        description = _extract_description(fields, strict=strict)
+        fields = _parse_yaml_block(yaml_lines, strict=strict, errors=err_map)
+        aliases = _extract_aliases(fields, strict=strict, errors=err_map)
+        description = _extract_description(fields, strict=strict, errors=err_map)
     except FrontmatterError as exc:
         if strict:
             raise
@@ -275,7 +343,12 @@ def parse_frontmatter(text: str, *, strict: bool = False) -> tuple[FrontmatterDa
     )
 
 
-def read_frontmatter_head(path: Path, max_lines: int = 80) -> FrontmatterData:
+def read_frontmatter_head(
+    path: Path,
+    max_lines: int = 80,
+    *,
+    errors: Mapping[str, str] | None = None,
+) -> FrontmatterData:
     """Fast-read only the frontmatter block at the top of a Markdown file."""
     collected: list[str] = []
     try:
@@ -297,20 +370,19 @@ def read_frontmatter_head(path: Path, max_lines: int = 80) -> FrontmatterData:
     except (OSError, UnicodeDecodeError) as exc:
         return FrontmatterData(has_frontmatter=False, warning=str(exc))
 
-    data, _ = parse_frontmatter("\n".join(collected), strict=False)
+    data, _ = parse_frontmatter("\n".join(collected), strict=False, errors=errors)
     return data
 
 
-def validate_frontmatter(text: str, *, require_frontmatter: bool = True) -> FrontmatterData:
+def validate_frontmatter(
+    text: str,
+    *,
+    require_frontmatter: bool = True,
+    errors: Mapping[str, str] | None = None,
+) -> FrontmatterData:
     """Validate frontmatter syntax (and presence when required) before writing."""
-    data, _ = parse_frontmatter(text, strict=True)
+    err_map = _resolve_errors(errors)
+    data, _ = parse_frontmatter(text, strict=True, errors=err_map)
     if require_frontmatter and not data.has_frontmatter:
-        raise FrontmatterError(
-            "Missing YAML frontmatter. Start the file with:\n"
-            "---\n"
-            "aliases:\n"
-            "  - <name or ID>\n"
-            "description: <one-line summary>\n"
-            "---"
-        )
+        raise FrontmatterError(_fmt_error(err_map, "fm_missing"))
     return data
