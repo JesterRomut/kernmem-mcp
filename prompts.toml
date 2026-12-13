@@ -14,112 +14,96 @@ root_view_max_chars = 3000
 root_view_heading = "--- 当前根目录视图 ---"
 
 instructions = '''
-你拥有一个分层 Markdown 长期记忆库，由你自己维护。
-在新会话开始（或首次需要查阅/更新记忆）时，请先调用 mem_read(path="") 查看根目录 INDEX.md 中的维护规则与顶层实时索引。
-
-核心规则：
-1. 目录索引表由系统根据各篇笔记的 YAML frontmatter（aliases 与 description）实时自动生成，切勿在 INDEX.md 中手写或维护子项表格。
-2. 每篇记忆（以及每个子目录的 INDEX.md）开头都应包含 YAML frontmatter：
-   ---
-   aliases:
-     - 名称、昵称或平台 ID
-   description: 一句话摘要
-   ---
-3. 修改已有文件一律优先使用 mem_patch 局部修改，避免用 mem_write(overwrite=true) 全量覆写导致旧记忆丢失。如需直接修改某个目录 INDEX.md 的 frontmatter，请先调用 mem_read("<目录>/INDEX.md") 读取原文。
-4. 按用户 ID、昵称、群号或特定梗查找记忆时，优先使用 mem_search 全库检索。
-5. 需要重命名、调整分类、将内容膨胀的单文件升级为目录（如 "foo.md" -> "foo/INDEX.md"），或将空目录降级回单文件时，使用 mem_move(src, dst)，全库 [[wikilink]] 双链会自动同步更新。
-6. 清理过时记忆或完成重复笔记合并时，使用 mem_delete(path, redirect_to=...)；删除的文件会安全软删至隐藏目录 .trash/，传入 redirect_to 可自动把所有指向旧笔记的双链重定向到保留笔记。
-7. 单一事实来源：同一条事实只记录在最归属的记忆中（如个人特征记在 user/，某群专属梗记在对应 group/），其他笔记仅通过 [[wikilink]] 引用、不要两头重复抄写；调用 mem_read 时，若有其他笔记引用了当前笔记，末尾会自动附带只读反向链接。
+我的记忆由MCP托管。
+在新会话开始或首次需要想起/记住时，我调用 mem_read(path="") 查看根目录。
 '''
 
 [resources]
 root_index = '''
-记忆库根目录 INDEX.md 概述及实时自动生成的顶层索引表。
+记忆根目录 INDEX.md 及实时索引。
 '''
 
 [tools]
 mem_read = '''
-读取指定 Markdown 记忆文件，或读取目录的 INDEX.md 概述与实时 frontmatter 索引表。
+读取指定 .md 记忆。
 
-重要提示：新会话开始（或首次查询/写入记忆前），请先调用 mem_read(path="") 加载根目录规则与顶层索引。
-
-当 path 为目录（如 ""、"user"）时，返回该目录 INDEX.md 的正文概述，并附带由所有直接子项的 YAML frontmatter（aliases 与 description）实时生成的索引表。若要读取目录 INDEX.md 的原始 YAML frontmatter 以便局部修改，请显式传入 "<目录>/INDEX.md"。
-
-当 include_backlinks 为 true（默认）且有其他笔记通过 [[wikilink]] 引用了当前笔记时，会在末尾附带只读反向链接区块（该区块不属于文件正文，调用 mem_patch 时切勿将其包含在 old_text/new_text 中）。
+当 path 为目录时，返回该目录 INDEX.md 内容，并附带由所有直接子项的索引表，由 YAML frontmatter 实时生成。若要读取 INDEX.md 本身的 YAML frontmatter，显式传入 "<目录>/INDEX.md"。
 
 参数：
-    path: 记忆库内的相对路径（如 ""、"group"、"group.md"、"user"、"user/INDEX.md"、"user/alice"）。空字符串 "" 表示读取根目录。
-    max_entries: 可选，限制目录实时索引表最多展示的条目数。
-    include_backlinks: 是否在末尾附带来自其他笔记的只读反向链接（默认 true）。
+  path: 相对路径（如 ""、"group"、"group.md"、"user/INDEX.md"、"user/alice"）。传入空字符串时读取根目录。
+  max_entries: 可选。限制目录实时索引表最多展示的条目数。
+  include_backlinks: 默认 true，为true时在末尾附带其他记忆的只读反向链接。
 '''
 
 mem_search = '''
-全文检索记忆库中的 Markdown 文件（包含 frontmatter 中的别名/ID 与正文，忽略大小写）。
-
-适合在已知用户 ID、昵称、群号或某个梗名时快速定位相关记忆，无需逐层翻目录。
+全文检索记忆库，包含正文与 frontmatter 中的别名，忽略大小写。
 
 参数：
-    query: 要检索的关键词或正则表达式。
-    path: 可选，限定检索的子目录或单个文件路径。
-    regex: 为 true 时按正则表达式匹配；为 false 时按普通字面文本匹配（默认 false）。
-    max_results: 最多返回的命中行数（默认 30）。
+  query: 要检索的关键词或正则。
+  path: 可选，限定检索的子目录或单个文件路径。
+  regex: 默认 false。为 true 时按正则表达式匹配
+  max_results: 最多返回的命中行数，默认 30。
 '''
 
 mem_patch = '''
-对已有记忆文件（或目录的 INDEX.md）执行精确局部替换。
+对已有记忆执行精确局部替换。
 
-更新已有笔记时一律优先使用 mem_patch，避免使用 mem_write(overwrite=true) 误删旧记忆。保存前会自动校验 YAML frontmatter 语法。调用前请先用 mem_read（修改目录 INDEX.md 原文时用 mem_read("<目录>/INDEX.md")）确认当前精确文本。
+保存前会自动校验 YAML frontmatter 语法。
+
+调用前用 mem_read 确认当前精确文本，查看目录 INDEX.md 原文时显式传入 "<目录>/INDEX.md" 。
 
 参数：
-    path: 相对文件路径（如 "group.md"、"user/INDEX.md"）或目录路径（直接修改该目录的 INDEX.md）。
-    old_text: 需要被替换的精确原有文本片段（默认必须唯一匹配，除非 replace_all=true）。
-    new_text: 替换后的新文本（传入空字符串 "" 可删除 old_text）。
-    replace_all: 为 true 时替换文件内所有匹配项（默认 false）。
+  path: 相对文件路径（如 "group.md"）。传入目录路径时会修改该目录的 INDEX.md。
+  old_text: 需要被替换的精确原有文本片段。
+  new_text: 替换后的新文本（传入空字符串删除 old_text）。
+  replace_all: 默认 false。为 true 时替换文件内所有匹配项。
 '''
 
 mem_write = '''
-新建一篇 Markdown 记忆文件（或显式全量覆写已有文件）。
+新建一篇记忆，或显式全量覆写已有记忆。
 
-开启严格 frontmatter 校验时，除根目录 INDEX.md 外的所有文件都必须以合法的 YAML frontmatter（包含 aliases 与 description）开头；目录索引表由系统自动生成，新建文件后无需手动去改上级 INDEX.md。
+所有文件必须以合法的 YAML frontmatter 开头以自动生成目录索引表。
 
 参数：
-    path: 相对文件路径（如 "user/alice.md"、"group/foo/INDEX.md"），省略 ".md" 后缀时会自动补全。
-    content: 完整的 UTF-8 Markdown 内容（以 YAML frontmatter 开头）。
-    overwrite: 覆写已存在的非空文件时必须设为 true；默认为 false 以防误覆写丢失旧记忆（日常更新请用 mem_patch）。
+  path: 相对文件路径（如 "user/alice.md"、"group/foo/INDEX.md"），会自动补全 ".md" 后缀。
+  content: 完整内容。UTF-8 Markdown 内容，以 YAML frontmatter 开头。
+  overwrite: 默认为 false 以防误覆写丢失记忆。仅在明确需要覆写已存在的非空记忆时传入 true。
 '''
 
 mem_move = '''
-移动或重命名记忆文件/目录，并自动改写全库相关的 [[wikilink]] 双链。
+移动记忆文件或目录。自动更新全库相关的 [[wikilink]] 双链。
 
-支持单文件改名、跨目录调整分类（如 "group/meme.md" -> "concept/meme.md"）、将膨胀的单文件升级为目录（"group.md" -> "group/INDEX.md"），以及将空目录降级回单文件（"group/INDEX.md" -> "group.md"）。会自动更新全库入链以及因路径变化失效的相对出链。
+场景：
+  单文件改名
+  跨目录调整分类（如 "group/meme.md" -> "concept/meme.md"）
+  单文件升级为目录（"group.md" -> "group/INDEX.md"）
+  空目录降级为单文件（"group/INDEX.md" -> "group.md"）
 
 参数：
-    src: 记忆库内已存在的相对文件或目录路径。
-    dst: 新的相对目标路径（目标不能已存在；开启严格命名时须符合小写驼峰英文命名规范）。
+  src: 记忆库内已存在的相对文件或目录路径。
+  dst: 新的相对目标路径。目标不能已存在。
 '''
 
 mem_delete = '''
-将 Markdown 记忆文件软删除至隐藏目录 .trash/（或移除一个空目录）。
+删除记忆文件或目录。不能删除根目录 INDEX.md 或非空目录。
 
-被删除的文件会移入隐藏的 ".trash/" 目录，对 mem_read、mem_search、mem_tree 和反向链接完全不可见，但仍保留人工恢复的可能。禁止删除根目录 INDEX.md 或非空目录。
-
-若仍有其他笔记通过 [[wikilink]] 引用当前文件，删除会被拦截，你可以：
-- 传入 redirect_to="<保留笔记>"（合并重复笔记时推荐，自动将全库入链重定向到保留笔记），或
-- 先手动修改引用它的其他笔记，或
-- 传入 force=true 强制删除。
+不能删除仍被其它记忆通过 [[wikilink]] 引用的记忆，除非：
+  传入 redirect_to="..."
+  手动修改引用它的记忆
+  传入 force=true 强制删除
 
 参数：
-    path: 要删除的 .md 文件（或空目录）相对路径。
-    redirect_to: 可选，将所有指向被删笔记的 [[wikilink]] 自动重定向到该已有笔记或目录。
-    force: 为 true 时忽略剩余反向链接强制删除（默认 false）。
+  path: 要删除的文件或目录相对路径。
+  redirect_to: 可选，将所有指向被删记忆的 [[wikilink]] 自动重定向到传入的已有笔记或目录。
+  force: 默认 false 。为 true 强制删除。
 '''
 
 mem_tree = '''
-以简洁树状结构展示记忆库中的目录与 Markdown 文件。
+以树状结构展示库中的记忆与目录。
 
 参数：
-    path: 可选，要查看的子目录路径（默认 "" 表示根目录）。
-    max_depth: 最多展开的目录层级深度（默认 3）。
+  path: 可选，要查看的子目录路径。默认 "" 表示根目录
+  max_depth: 默认 3。最多展开的目录层级深度。
 '''
 
 [messages]
@@ -135,7 +119,7 @@ file_header = "# 文件：{path}"
 file_empty = "（空文件）"
 
 # 目录实时索引表
-index_heading = "## 索引"
+index_heading = "# 索引"
 index_empty = "（当前目录下暂无子记忆或子目录）"
 index_table_header = "| 路径 | 别名 | 描述 |"
 index_table_separator = "| --- | --- | --- |"
@@ -144,7 +128,7 @@ index_truncated = "*(仅展示前 {shown} 条，共 {total} 条；查找具体�
 frontmatter_warning = "[frontmatter 警告：{warning}]"
 
 # 自动反向链接（Backlinks）
-backlinks_banner = "[自动生成的反向链接 — 只读，不属于文件正文]"
+backlinks_banner = "[反向链接 — 只读，不属于文件内容]"
 backlinks_item = "- {path}:{line} | {text}"
 backlinks_truncated = "*(仅展示前 {shown} 条，共 {total} 条反向链接；查看更多请使用 mem_search)*"
 
