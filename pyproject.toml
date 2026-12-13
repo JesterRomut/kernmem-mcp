@@ -17,3 +17,6 @@ mem-mcp = "core.server:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["core"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"prompts.toml" = "core/prompts.toml"

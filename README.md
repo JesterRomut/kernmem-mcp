@@ -15,7 +15,8 @@
 - **单一事实来源（不再手写索引表）**：每篇 `.md` 笔记以及每个子目录的 `INDEX.md` 在开头用 YAML frontmatter 维护 `aliases`（名称、昵称、QQ 号/群号）与 `description`（一句话摘要）。
 - **零冗余的目录读取**：`mem_read("<目录>")` 返回该目录 `INDEX.md` 的背景概述/规则，并由 MCP 实时扫描直接子项的 frontmatter 拼出索引表——LLM 新建或改名时无需再去手动同步上级表格，彻底避免漏更新。
 - **天然兼容 Obsidian**：`aliases` 是 Obsidian 原生属性，本地用 Obsidian 打开同一个目录时双链补全与搜索开箱即用。
-- **套娃升级无缝衔接**：调用 `mem_promote("group.md")` 将单文件升级为 `group/INDEX.md` 时，其 frontmatter 随文件一起迁入，上级动态索引自动从 `[[group]]` 变为 `[[group/INDEX]]`，同时自动改写全库正文中的双链。
+- **重命名、挪分类与套娃升级一体化**：调用 `mem_move(src, dst)` 移动或重命名文件/目录（包括把 `group.md` 升级为 `group/INDEX.md` 或把空目录降级回单文件）时，frontmatter 随文件迁入，全库入链及失效相对出链会自动改写。
+- **带护栏的软删除与合并重定向**：调用 `mem_delete(path, redirect_to=..., force=False)` 会将文件移入隐藏目录 `.trash/`（对 `mem_read` / `mem_search` / `mem_tree` / Backlinks 完全不可见，但仍可人工找回）；有反向链接时默认拦截防死链，合并笔记时传 `redirect_to` 可一步自动重定向全库双链。
 - **自动反向链接（Backlinks）**：`mem_read` 读笔记或目录时，若有其他笔记通过 `[[wikilink]]` 引用了它，会自动在末尾附带只读反链摘要（无反链时不输出，零多余 token），避免多处重复抄写同一事实导致更新不同步。
 
 ## 初始模板
@@ -30,7 +31,8 @@
 | `mem_search(query, path="", regex=False, max_results=30)`     | 全库全文检索（包含 frontmatter 的别名/ID 与正文，大小写不敏感）                                                                                                                                                         |
 | `mem_patch(path, old_text, new_text, replace_all=False)`      | 精确局部替换；写入前自动校验 YAML frontmatter 语法并防止误删 frontmatter                                                                                                                                                |
 | `mem_write(path, content, overwrite=False)`                   | 新建 `.md`（默认校验小写驼峰命名与 YAML frontmatter，防误覆盖已有非空文件）                                                                                                                                             |
-| `mem_promote(path)`                                           | 将 `foo.md` 升级为 `foo/INDEX.md`（保留 frontmatter），并自动改写全库指向它的 `[[foo]]` 双链                                                                                                                            |
+| `mem_move(src, dst)`                                          | 移动/重命名笔记或目录（含 `foo.md` ↔ `foo/INDEX.md` 升降级），自动改写全库相关 `[[wikilink]]`                                                                                                                           |
+| `mem_delete(path, redirect_to=None, force=False)`             | 软删除笔记到隐藏 `.trash/`（或删空目录）；存在反链时默认拦截，合并笔记可传 `redirect_to` 自动重定向全库双链                                                                                                             |
 | `mem_tree(path="", max_depth=3)`                              | 查看目录树概览                                                                                                                                                                                                          |
 
 同时暴露 MCP Resource：`memory://index`（根目录实时视图）与服务端 `instructions`。
@@ -55,15 +57,23 @@ mem-mcp --root /path/to/oz_mem
 
 ### 常用参数与环境变量
 
-| 参数                      | 环境变量                           | 默认值               | 说明                                       |
-| ------------------------- | ---------------------------------- | -------------------- | ------------------------------------------ |
-| `--root`                  | `MEM_MCP_ROOT`                     | 必填                 | 记忆库根目录路径                           |
-| `--no-strict-naming`      | `MEM_MCP_STRICT_NAMING=false`      | 开启校验             | 关闭新建文件的小写驼峰命名校验             |
-| `--no-strict-frontmatter` | `MEM_MCP_STRICT_FRONTMATTER=false` | 开启校验             | 关闭新建文件必须带 YAML frontmatter 的校验 |
-| `--max-index-entries`     | `MEM_MCP_MAX_INDEX_ENTRIES`        | `100`                | 目录实时索引默认最多展示条数               |
-| `--max-backlinks`         | `MEM_MCP_MAX_BACKLINKS`            | `20`                 | `mem_read` 末尾默认最多附带的反向链接条数  |
-| `--transport`             | `MEM_MCP_TRANSPORT`                | `stdio`              | `stdio` / `sse` / `streamable-http`        |
-| `--host` / `--port`       | `MEM_MCP_HOST` / `MEM_MCP_PORT`    | `127.0.0.1` / `8765` | HTTP/SSE 绑定地址与端口                    |
+| 参数                      | 环境变量                           | 默认值               | 说明                                                     |
+| ------------------------- | ---------------------------------- | -------------------- | -------------------------------------------------------- |
+| `--root`                  | `MEM_MCP_ROOT`                     | 必填                 | 记忆库根目录路径                                         |
+| `--prompts`               | `MEM_MCP_PROMPTS`                  | `prompts.toml`       | 自定义提示词 TOML 文件路径（支持局部覆盖默认配置）       |
+| `--no-strict-naming`      | `MEM_MCP_STRICT_NAMING=false`      | 开启校验             | 关闭新建文件的小写驼峰命名校验                           |
+| `--no-strict-frontmatter` | `MEM_MCP_STRICT_FRONTMATTER=false` | 开启校验             | 关闭新建文件必须带 YAML frontmatter 的校验               |
+| `--max-index-entries`     | `MEM_MCP_MAX_INDEX_ENTRIES`        | `100`                | 目录实时索引默认最多展示条数                             |
+| `--max-backlinks`         | `MEM_MCP_MAX_BACKLINKS`            | `20`                 | `mem_read` 末尾默认最多附带的反向链接条数                |
+| `--transport`             | `MEM_MCP_TRANSPORT`                | `stdio`              | `stdio` / `sse` / `streamable-http`                      |
+| `--host` / `--port`       | `MEM_MCP_HOST` / `MEM_MCP_PORT`    | `127.0.0.1` / `8765` | HTTP/SSE 绑定地址与端口                                  |
+
+### 自定义提示词（`prompts.toml`）
+
+服务端 `instructions`、资源描述与 7 个工具的说明全部抽离在 [`prompts.toml`](prompts.toml) 中（使用 Python 标准库 `tomllib`，零额外依赖，支持三单引号 `'''...'''` 原样多行文本）：
+
+- **直接修改**：编辑 `mem_mcp/prompts.toml` 即可生效（需重启 MCP 进程）。
+- **外置局部覆盖**：不想改动仓库默认文件时，可在别处新建一个 TOML，只写需要覆盖的字段，并通过 `--prompts /path/to/my_prompts.toml`（或环境变量 `MEM_MCP_PROMPTS`）加载，未写字段自动沿用默认配置。
 
 ## AstrBot MCP 配置示例
 
@@ -117,5 +127,5 @@ uv run --directory /path/to/mem_mcp mem-mcp --root /path/to/oz_mem --transport s
 - 每篇记忆（以及子目录 `INDEX.md`）都用 YAML frontmatter 维护 `aliases`（所有名称、昵称、群号/用户 ID）和 `description`（一句话摘要）；目录索引表由 MCP 自动生成，不要在 `INDEX.md` 中手写子项表格。
 - 查找已知群号、用户 ID、昵称或梗时优先用 `mem_search`；修改已有笔记一律优先用 `mem_patch`，禁止整文件覆写导致旧记忆丢失。
 - 坚持单一事实来源：同一条事实只记在最归属的笔记中，其他笔记用 `[[wikilink]]` 引用，依托 `mem_read` 自动附带的只读 Backlinks 双向追溯。
-- 当单个笔记变得庞大、需要拆分出子条目时，调用 `mem_promote` 将其升级为目录。
+- 改名、挪分类或将庞大笔记拆分为目录（`foo.md` → `foo/INDEX.md`）时使用 `mem_move`；清理过时记忆或合并重复笔记时使用 `mem_delete`（合并时传 `redirect_to` 自动重定向引用）。
 ```

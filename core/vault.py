@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 import os
 from pathlib import Path
 import posixpath
 import re
+import shutil
 import tempfile
 from typing import Iterable
 
@@ -34,10 +36,22 @@ class SearchHit:
 
 
 @dataclass(frozen=True)
-class PromoteResult:
+class MoveResult:
     old_path: str
     new_path: str
+    moved_files: list[tuple[str, str]]
     updated_links: list[tuple[str, int]]
+    removed_empty_dir: str | None = None
+    missing_indexes: list[str] | None = None
+
+
+@dataclass(frozen=True)
+class DeleteResult:
+    deleted_path: str
+    trash_path: str | None
+    redirected_to: str | None
+    updated_links: list[tuple[str, int]]
+    removed_empty_dir: str | None = None
 
 
 @dataclass(frozen=True)
@@ -652,87 +666,317 @@ class MemoryVault:
             msg += " Reminder: create missing directory overview file(s): " + ", ".join(missing_indexes)
         return msg
 
-    def promote(self, path: str) -> PromoteResult:
-        """Promote 'foo.md' into 'foo/INDEX.md' (preserving frontmatter) and rewrite wikilinks."""
-        target, is_dir = self._resolve_readable_target(path)
+    @staticmethod
+    def _format_rewritten_target(orig_link_target: str, citing_dir_rel: str, target_rel: str) -> str:
+        """Format a rewritten wikilink target preserving the author's relative/vault style."""
+        target_stem = target_rel[:-3] if target_rel.endswith(".md") else target_rel
+        raw = orig_link_target.strip().replace("\\", "/")
+        if raw.startswith(("./", "../")):
+            rel = posixpath.relpath(target_stem, citing_dir_rel) if citing_dir_rel else target_stem
+            if raw.startswith("./") and not rel.startswith(("./", "../")):
+                rel = f"./{rel}"
+            return rel
+        if raw.startswith("/"):
+            return f"/{target_stem}"
+        if "/" not in raw:
+            if posixpath.dirname(target_stem) == citing_dir_rel and not target_stem.endswith("/INDEX"):
+                return posixpath.basename(target_stem)
+            return target_stem
+        return target_stem
+
+    def _rewrite_vault_links(
+        self,
+        pre_lookup: tuple[set[str], dict[str, str], dict[str, str]],
+        target_map: dict[str, str],
+        moved_source_dirs: dict[str, str],
+    ) -> list[tuple[str, int]]:
+        """Rewrite [[wikilinks]] across the vault after moving or redirecting notes."""
+        post_lookup = self._build_link_lookup()
+        updated_links: list[tuple[str, int]] = []
+
+        for md_file in self._iter_markdown_files(self.root):
+            curr_rel = self._to_rel_posix(md_file)
+            curr_dir_rel = self._to_rel_posix(md_file.parent)
+            orig_dir_rel = moved_source_dirs.get(curr_rel, curr_dir_rel)
+            try:
+                raw = md_file.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+            if "[[" not in raw:
+                continue
+
+            replacements = 0
+
+            def replace_match(match: re.Match[str]) -> str:
+                nonlocal replacements
+                link_target, heading_suffix, alias_suffix = _split_wikilink(match.group(1))
+                if not link_target.strip():
+                    return match.group(0)
+
+                old_resolved = self._resolve_wikilink_target(
+                    source_dir_rel=orig_dir_rel,
+                    raw_link_target=link_target,
+                    all_files=pre_lookup[0],
+                    unique_stems=pre_lookup[1],
+                    unique_dirs=pre_lookup[2],
+                )
+                if old_resolved is None:
+                    return match.group(0)
+
+                desired_target: str | None = None
+                if old_resolved in target_map:
+                    desired_target = target_map[old_resolved]
+                elif curr_rel in moved_source_dirs:
+                    post_resolved = self._resolve_wikilink_target(
+                        source_dir_rel=curr_dir_rel,
+                        raw_link_target=link_target,
+                        all_files=post_lookup[0],
+                        unique_stems=post_lookup[1],
+                        unique_dirs=post_lookup[2],
+                    )
+                    if post_resolved != old_resolved:
+                        desired_target = old_resolved
+
+                if desired_target is None:
+                    return match.group(0)
+
+                new_target = self._format_rewritten_target(link_target, curr_dir_rel, desired_target)
+                new_full = f"[[{new_target}{heading_suffix}{alias_suffix}]]"
+                if new_full == match.group(0):
+                    return match.group(0)
+                replacements += 1
+                return new_full
+
+            new_text = WIKILINK_RE.sub(replace_match, raw)
+            if replacements > 0:
+                _atomic_write_text(md_file, new_text)
+                updated_links.append((curr_rel, replacements))
+
+        return updated_links
+
+    def _collect_missing_parent_indexes(self, target_file: Path) -> list[str]:
+        missing: list[str] = []
+        curr = target_file.parent
+        while curr != self.root and self.root in curr.parents:
+            if not (curr / "INDEX.md").is_file() and target_file != (curr / "INDEX.md"):
+                missing.append(self._to_rel_posix(curr / "INDEX.md"))
+            curr = curr.parent
+        missing.reverse()
+        return missing
+
+    def _cleanup_empty_dir(self, directory: Path) -> str | None:
+        if directory == self.root or not directory.is_dir():
+            return None
+        try:
+            if any(directory.iterdir()):
+                return None
+            rel = self._to_rel_posix(directory)
+            directory.rmdir()
+            return rel
+        except OSError:
+            return None
+
+    def move(self, src: str, dst: str) -> MoveResult:
+        """Move or rename a Markdown note or directory and automatically rewrite [[wikilinks]]."""
+        src_path, is_dir = self._resolve_readable_target(src)
+        if src_path == self.root:
+            raise VaultError("Cannot move the vault root directory.")
+        src_rel = self._to_rel_posix(src_path)
+        if not is_dir and src_rel == "INDEX.md":
+            raise VaultError("Cannot move the root INDEX.md.")
+
+        dst_norm = _normalize_rel_str(dst)
+        if not dst_norm:
+            raise VaultError("Destination path cannot be empty.")
+
         if is_dir:
-            raise VaultError(f"'{path}' is already a directory.")
-        if target.name == "INDEX.md":
-            raise VaultError("Cannot promote an INDEX.md file.")
+            dst_path = self._resolve_inside(dst_norm)
+            if dst_path == src_path:
+                raise VaultError(f"Source and destination are the same: '{src_rel}'")
+            if src_path in dst_path.parents:
+                raise VaultError(f"Cannot move directory '{src_rel}' inside itself ('{dst_norm}').")
+            if dst_path.exists():
+                raise VaultError(f"Destination already exists: '{dst_norm}'")
+            if self.strict_naming:
+                _validate_camel_path(dst_norm, is_file=False)
+
+            pre_lookup = self._build_link_lookup()
+            dst_rel = dst_norm
+            target_map: dict[str, str] = {}
+            moved_source_dirs: dict[str, str] = {}
+            moved_files: list[tuple[str, str]] = []
+            for md_file in self._iter_markdown_files(src_path):
+                old_file_rel = self._to_rel_posix(md_file)
+                suffix = old_file_rel[len(src_rel):]
+                new_file_rel = f"{dst_rel}{suffix}"
+                target_map[old_file_rel] = new_file_rel
+                old_dir_rel = self._to_rel_posix(md_file.parent)
+                new_dir_rel = posixpath.dirname(new_file_rel)
+                if old_dir_rel != new_dir_rel:
+                    moved_source_dirs[new_file_rel] = old_dir_rel
+                moved_files.append((old_file_rel, new_file_rel))
+
+            old_parent = src_path.parent
+            dst_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(src_path), str(dst_path))
+            removed_empty = self._cleanup_empty_dir(old_parent)
+            updated_links = self._rewrite_vault_links(pre_lookup, target_map, moved_source_dirs)
+            return MoveResult(
+                old_path=src_rel,
+                new_path=dst_rel,
+                moved_files=moved_files,
+                updated_links=updated_links,
+                removed_empty_dir=removed_empty,
+            )
+
+        if src_path.suffix.lower() != ".md":
+            raise VaultError("Only .md files or directories can be moved.")
+
+        dst_candidate = self._resolve_inside(dst_norm)
+        if dst_candidate.is_dir():
+            raise VaultError(
+                f"Destination '{dst_norm}' is an existing directory. "
+                f"Specify the full file path (e.g. '{dst_norm}/{src_path.name}')."
+            )
+        if not dst_norm.endswith(".md"):
+            dst_norm = f"{dst_norm}.md"
+            dst_candidate = self._resolve_inside(dst_norm)
+        if dst_candidate == src_path:
+            raise VaultError(f"Source and destination are the same: '{src_rel}'")
+        if dst_candidate.exists():
+            raise VaultError(f"Destination already exists: '{dst_norm}'")
+        if self.strict_naming:
+            _validate_camel_path(dst_norm, is_file=True)
+
+        # Prevent demoting 'foo/INDEX.md' -> 'foo.md' if 'foo/' still has other entries
+        if src_path.name == "INDEX.md" and src_path.parent != self.root:
+            if dst_candidate.parent == src_path.parent.parent and dst_candidate.stem == src_path.parent.name:
+                siblings = [p.name for p in src_path.parent.iterdir() if p != src_path]
+                if siblings:
+                    raise VaultError(
+                        f"Cannot move '{src_rel}' to '{dst_norm}' while directory "
+                        f"'{self._to_rel_posix(src_path.parent)}/' still contains other entries: "
+                        + ", ".join(sorted(siblings)[:10])
+                    )
+
+        pre_lookup = self._build_link_lookup()
+        old_dir_rel = self._to_rel_posix(src_path.parent)
+        old_parent = src_path.parent
+        dst_candidate.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src_path), str(dst_candidate))
+        new_rel = self._to_rel_posix(dst_candidate)
+        new_dir_rel = self._to_rel_posix(dst_candidate.parent)
+
+        removed_empty = self._cleanup_empty_dir(old_parent)
+        moved_source_dirs = {new_rel: old_dir_rel} if old_dir_rel != new_dir_rel else {}
+        updated_links = self._rewrite_vault_links(
+            pre_lookup,
+            target_map={src_rel: new_rel},
+            moved_source_dirs=moved_source_dirs,
+        )
+        missing_indexes = self._collect_missing_parent_indexes(dst_candidate)
+        return MoveResult(
+            old_path=src_rel,
+            new_path=new_rel,
+            moved_files=[(src_rel, new_rel)],
+            updated_links=updated_links,
+            removed_empty_dir=removed_empty,
+            missing_indexes=missing_indexes or None,
+        )
+
+    def _allocate_trash_path(self, src_rel: str) -> Path:
+        trash_dir = self.root / ".trash"
+        trash_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        flat_name = src_rel.replace("/", "__")
+        candidate = trash_dir / f"{stamp}__{flat_name}"
+        suffix_num = 1
+        while candidate.exists():
+            candidate = trash_dir / f"{stamp}_{suffix_num}__{flat_name}"
+            suffix_num += 1
+        return candidate
+
+    def delete(
+        self,
+        path: str,
+        redirect_to: str | None = None,
+        force: bool = False,
+    ) -> DeleteResult:
+        """Soft-delete a Markdown note into .trash/ (or remove an empty directory)."""
+        target, is_dir = self._resolve_readable_target(path)
+        if target == self.root:
+            raise VaultError("Cannot delete the vault root directory.")
+
+        rel = self._to_rel_posix(target)
+        if is_dir:
+            entries = sorted(p.name for p in target.iterdir())
+            if entries:
+                preview = ", ".join(entries[:10])
+                extra = f" (+{len(entries) - 10} more)" if len(entries) > 10 else ""
+                raise VaultError(
+                    f"Cannot delete non-empty directory '{rel}/' (contains: {preview}{extra}). "
+                    "Move or delete its files first."
+                )
+            if redirect_to:
+                raise VaultError("redirect_to only applies when deleting a Markdown file.")
+            target.rmdir()
+            return DeleteResult(
+                deleted_path=f"{rel}/",
+                trash_path=None,
+                redirected_to=None,
+                updated_links=[],
+            )
+
+        if rel == "INDEX.md":
+            raise VaultError("Cannot delete the root INDEX.md.")
         if target.suffix.lower() != ".md":
-            raise VaultError("Only .md files can be promoted.")
+            raise VaultError("Only .md files or empty directories can be deleted.")
 
-        old_rel = self._to_rel_posix(target)
-        stem_rel = old_rel[:-3]
-        new_dir = target.parent / target.stem
-        if new_dir.exists():
-            raise VaultError(f"Target directory already exists: '{self._to_rel_posix(new_dir)}'")
+        redirect_rel: str | None = None
+        if redirect_to is not None and redirect_to.strip() != "":
+            r_target, r_is_dir = self._resolve_readable_target(redirect_to)
+            if r_is_dir:
+                r_index = r_target / "INDEX.md"
+                if not r_index.is_file():
+                    raise VaultError(f"redirect_to directory '{redirect_to}' has no INDEX.md.")
+                redirect_rel = self._to_rel_posix(r_index)
+            else:
+                redirect_rel = self._to_rel_posix(r_target)
+            if redirect_rel == rel:
+                raise VaultError("redirect_to cannot be the same file being deleted.")
 
-        new_index = new_dir / "INDEX.md"
-        new_dir.mkdir(parents=True, exist_ok=False)
-        os.replace(target, new_index)
-        new_rel = self._to_rel_posix(new_index)
+        hits, total = self.find_backlinks(rel, max_results=10)
+        if total > 0 and redirect_rel is None and not force:
+            lines = [f"Cannot delete '{rel}' because {total} backlink(s) still reference it:"]
+            for hit in hits:
+                lines.append(f"- {hit.path}:{hit.line} | {hit.text}")
+            if total > len(hits):
+                lines.append(f"... and {total - len(hits)} more.")
+            lines.append(
+                "Pass redirect_to='<target_note>' to rewrite these links (e.g. when merging notes), "
+                "update the referencing notes first, or pass force=true to delete anyway."
+            )
+            raise VaultError("\n".join(lines))
+
+        pre_lookup = self._build_link_lookup() if redirect_rel is not None else None
+        old_parent = target.parent
+        trash_path = self._allocate_trash_path(rel)
+        shutil.move(str(target), str(trash_path))
+        trash_rel = self._to_rel_posix(trash_path)
+        removed_empty = self._cleanup_empty_dir(old_parent)
 
         updated_links: list[tuple[str, int]] = []
-        for md_file in self._iter_markdown_files(self.root):
-            count = self._rewrite_wikilinks_in_file(md_file, old_stem_rel=stem_rel)
-            if count > 0:
-                updated_links.append((self._to_rel_posix(md_file), count))
-
-        return PromoteResult(old_path=old_rel, new_path=new_rel, updated_links=updated_links)
-
-    def _rewrite_wikilinks_in_file(self, md_file: Path, old_stem_rel: str) -> int:
-        """Rewrite [[target]] links that point to old_stem_rel -> old_stem_rel/INDEX."""
-        raw = md_file.read_text(encoding="utf-8")
-        file_dir_rel = self._to_rel_posix(md_file.parent)
-        old_basename = old_stem_rel.split("/")[-1]
-        replacements = 0
-
-        def replace_match(match: re.Match[str]) -> str:
-            nonlocal replacements
-            link_target, heading_suffix, alias_suffix = _split_wikilink(match.group(1))
-
-            norm_target = link_target.strip().replace("\\", "/")
-            if norm_target.endswith(".md"):
-                norm_target = norm_target[:-3]
-            norm_target_clean = norm_target.lstrip("/")
-            if norm_target_clean.startswith("./"):
-                norm_target_clean = norm_target_clean[2:]
-
-            raw_dir_resolved = (
-                f"{file_dir_rel}/{norm_target_clean}" if file_dir_rel else norm_target_clean
+        if redirect_rel is not None and pre_lookup is not None:
+            updated_links = self._rewrite_vault_links(
+                pre_lookup,
+                target_map={rel: redirect_rel},
+                moved_source_dirs={},
             )
-            dir_resolved = posixpath.normpath(raw_dir_resolved)
-            if dir_resolved.startswith("./"):
-                dir_resolved = dir_resolved[2:]
-            is_match = (
-                norm_target_clean == old_stem_rel
-                or dir_resolved == old_stem_rel
-                or (
-                    "/" not in norm_target_clean
-                    and norm_target_clean == old_basename
-                    and self._is_unique_stem(old_basename)
-                )
-            )
-            if not is_match:
-                return match.group(0)
 
-            base_out = link_target.strip()
-            if base_out.endswith(".md"):
-                base_out = base_out[:-3]
-            new_target = f"{base_out}/INDEX"
-            replacements += 1
-            return f"[[{new_target}{heading_suffix}{alias_suffix}]]"
-
-        new_text = WIKILINK_RE.sub(replace_match, raw)
-        if replacements > 0:
-            _atomic_write_text(md_file, new_text)
-        return replacements
-
-    def _is_unique_stem(self, stem: str) -> bool:
-        """Check if no other .md file shares the same basename (after promotion)."""
-        matches = 0
-        for md_file in self._iter_markdown_files(self.root):
-            if md_file.stem == stem:
-                matches += 1
-        return matches == 0
+        return DeleteResult(
+            deleted_path=rel,
+            trash_path=trash_rel,
+            redirected_to=redirect_rel,
+            updated_links=updated_links,
+            removed_empty_dir=removed_empty,
+        )

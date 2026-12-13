@@ -1,0 +1,119 @@
+# mem-mcp 提示词配置文件（TOML）
+# - 多行文本建议使用三单引号 '''...'''，原样保留换行与引号，无需转义。
+# - 可以直接编辑本文件；也可以新建自定义 TOML 文件，通过 --prompts 或环境变量 MEM_MCP_PROMPTS 加载。
+# - 自定义文件支持「局部覆盖」：只写你想改的字段即可，未写的字段自动沿用默认配置。
+
+[server]
+# 启动握手时是否把记忆库根目录的实时视图（INDEX.md + 顶层索引表）附加到 instructions 末尾
+append_root_view = true
+# 附加根目录视图时的最大字符数（设为 0 表示不截断）
+root_view_max_chars = 3000
+# 附加根目录视图前的分隔标题
+root_view_heading = "--- Current Root View ---"
+
+instructions = '''
+You have access to a hierarchical Markdown memory vault. At the start of a session (or before reading/updating memory for the first time), call mem_read(path="") to inspect the root INDEX.md rules and live top-level index.
+Core rules:
+1. Directory indexes are generated LIVE from each note's YAML frontmatter (aliases and description). Do NOT manually write or maintain child index tables in INDEX.md.
+2. Every note (and every subdirectory's INDEX.md) should start with YAML frontmatter:
+   ---
+   aliases:
+     - <display name, nickname, or numeric ID>
+   description: <one-line summary>
+   ---
+3. Prefer mem_patch over mem_write(overwrite=true) for existing files to avoid losing older memories. To patch a directory's INDEX.md frontmatter directly, call mem_read('<dir>/INDEX.md') first.
+4. Use mem_search when looking up a user ID, nickname, group ID, or meme across the vault.
+5. Use mem_move(src, dst) to rename, recategorize, turn a growing note into a directory (e.g. 'foo.md' -> 'foo/INDEX.md'), or demote an empty directory back to a note; all [[wikilinks]] across the vault are updated automatically.
+6. Use mem_delete(path, redirect_to=...) to clean up obsolete notes or finish merging two duplicate notes (deleted files are safely soft-deleted to hidden .trash/, and redirect_to rewrites all incoming [[wikilinks]] to the surviving note).
+7. Single source of truth: store each fact only in its primary note (e.g. personal traits in user/, group-specific memes in group/) and link via [[wikilinks]] instead of duplicating details across files. mem_read automatically appends read-only backlinks when other notes reference the current one.
+'''
+
+[resources]
+root_index = '''
+Root INDEX.md overview plus live auto-generated top-level index.
+'''
+
+[tools]
+mem_read = '''
+Read a Markdown note, or a directory's INDEX.md overview + live frontmatter index.
+
+IMPORTANT: Call mem_read(path="") FIRST at the beginning of a conversation (or before your first memory lookup/write) to load the root rules and top-level index.
+
+When path is a directory (e.g. "", "user"), returns that directory's INDEX.md overview followed by an auto-generated table built from every child's YAML frontmatter (aliases & description). To read raw YAML frontmatter of a directory's INDEX.md for patching, pass "<dir>/INDEX.md" explicitly.
+
+When include_backlinks is true (default) and other notes link to this note via [[wikilinks]], a read-only backlinks section is appended at the bottom (not part of the file content — do not include it in mem_patch).
+
+Args:
+    path: Relative path inside the vault (e.g. "", "group", "group.md", "user", "user/INDEX.md", "user/kernschmelze"). Empty string "" reads the vault root.
+    max_entries: Optional cap on rows shown in a directory's auto-generated index.
+    include_backlinks: Append read-only backlinks from other notes (default true).
+'''
+
+mem_search = '''
+Search memory Markdown files (including frontmatter aliases & description).
+
+Use this to quickly locate a user ID, nickname, group ID, or specific meme anywhere in the vault without browsing every directory manually.
+
+Args:
+    query: Keyword or regex pattern to search for (case-insensitive).
+    path: Optional subdirectory or file path to restrict the search scope.
+    regex: Treat query as a regular expression when true; literal substring when false.
+    max_results: Maximum number of matching lines to return (default 30).
+'''
+
+mem_patch = '''
+Apply a surgical text patch to an existing memory file (or directory's INDEX.md).
+
+Always prefer mem_patch over mem_write(overwrite=true) when updating existing notes so unrelated memories are never accidentally dropped. Validates YAML frontmatter syntax before saving. Call mem_read first (or mem_read('<dir>/INDEX.md') for raw INDEX.md frontmatter) to inspect the exact current text.
+
+Args:
+    path: Relative file path (e.g. "group.md", "user/INDEX.md") or directory path (patches that directory's INDEX.md).
+    old_text: Exact existing text snippet to replace (must be unique unless replace_all=true).
+    new_text: Replacement text (use empty string "" to delete old_text).
+    replace_all: Replace every occurrence of old_text when true (default false).
+'''
+
+mem_write = '''
+Create a new Markdown memory file (or explicitly overwrite an existing one).
+
+Every non-root file must include valid YAML frontmatter with 'aliases' and 'description' when strict frontmatter is enabled; directory indexes are generated automatically from frontmatter, so you do NOT need to manually edit the parent directory's INDEX.md table.
+
+Args:
+    path: Relative path to the Markdown file (e.g. "user/alice.md", "group/foo/INDEX.md"). The ".md" suffix is added automatically if omitted.
+    content: Full UTF-8 Markdown content to write (starting with YAML frontmatter).
+    overwrite: Must be true to replace an existing non-empty file. Defaults to false to prevent accidental memory loss (prefer mem_patch for edits).
+'''
+
+mem_move = '''
+Move or rename a memory note or directory and automatically rewrite [[wikilinks]].
+
+Supports renaming notes, recategorizing across folders (e.g. 'group/meme.md' -> 'concept/meme.md'), turning a growing note into a directory ('group.md' -> 'group/INDEX.md'), or turning an empty directory back into a note ('group/INDEX.md' -> 'group.md'). Updates incoming and broken relative [[wikilinks]] automatically.
+
+Args:
+    src: Existing relative file or directory path inside the vault.
+    dst: New relative destination path (must not already exist; follows lowerCamelCase when strict naming is enabled).
+'''
+
+mem_delete = '''
+Soft-delete a Markdown memory note into hidden .trash/ (or remove an empty directory).
+
+Deleted notes are moved to the hidden '.trash/' folder so they are completely invisible to mem_read, mem_search, mem_tree, and backlinks, while remaining manually recoverable. Refuses to delete root INDEX.md or non-empty directories.
+
+If other notes still link to this note via [[wikilinks]], deletion is blocked unless you:
+- pass redirect_to='<surviving_note>' (recommended when merging duplicate notes; rewrites all incoming [[wikilinks]] to the surviving note automatically), OR
+- update the referencing notes first, OR
+- pass force=true to delete anyway.
+
+Args:
+    path: Relative path to the .md file (or empty directory) to delete.
+    redirect_to: Optional existing note or directory to redirect incoming [[wikilinks]] to.
+    force: Allow deleting a note even when other notes still link to it (default false).
+'''
+
+mem_tree = '''
+Display a compact tree of directories and Markdown files in the memory vault.
+
+Args:
+    path: Optional subdirectory to inspect (default "" for vault root).
+    max_depth: Maximum folder depth to display (default 3).
+'''

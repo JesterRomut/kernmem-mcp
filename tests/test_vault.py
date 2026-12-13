@@ -185,14 +185,14 @@ class MemoryVaultTest(unittest.TestCase):
         msg3 = self.vault.write("meme/subMeme.md", valid_note)
         self.assertIn("meme/INDEX.md", msg3)
 
-    def test_promote_preserves_frontmatter_and_updates_live_index_and_links(self) -> None:
-        res = self.vault.promote("group")
+    def test_move_promote_demote_rename_and_directory_move(self) -> None:
+        # Promote via move: group.md -> group/INDEX.md
+        res = self.vault.move("group.md", "group/INDEX.md")
         self.assertEqual(res.old_path, "group.md")
         self.assertEqual(res.new_path, "group/INDEX.md")
         self.assertFalse((self.root / "group.md").exists())
         self.assertTrue((self.root / "group" / "INDEX.md").is_file())
 
-        # Parent root live index seamlessly updates from [[group]] to [[group/INDEX]] with same metadata
         root_out = self.vault.read("")
         self.assertIn("| [[group/INDEX]] | 糖氏三摆手, 123456 | QQ群聊汇总 |", root_out)
         self.assertNotIn("| [[group]] |", root_out)
@@ -201,7 +201,113 @@ class MemoryVaultTest(unittest.TestCase):
         self.assertIn("[[../group/INDEX]]", kern)
         self.assertIn("[[group/INDEX#糖氏三摆手|三摆手]]", kern)
 
-    def test_backlinks_appended_on_read_and_after_promote(self) -> None:
+        # Add a child note inside group/ so demotion must be blocked
+        self.vault.write(
+            "group/subMeme.md",
+            "---\naliases: [子梗]\ndescription: 群内子梗\n---\n\n相关群友：[[../user/kernschmelze]]\n",
+        )
+        with self.assertRaises(VaultError):
+            self.vault.move("group/INDEX.md", "group.md")
+
+        # Move group/subMeme.md -> concept/subMeme.md (cross-directory move rewrites outgoing relative link)
+        res_sub = self.vault.move("group/subMeme.md", "concept/subMeme.md")
+        self.assertEqual(res_sub.new_path, "concept/subMeme.md")
+        self.assertIn("concept/INDEX.md", res_sub.missing_indexes or [])
+        # Outgoing ../user/kernschmelze still resolves cleanly from concept/subMeme.md
+        self.assertIn("concept/subMeme.md", self.vault.read("user/kernschmelze.md"))
+
+        # Now group/ only contains INDEX.md, so demoting back to group.md succeeds and cleans up empty group/
+        res_demote = self.vault.move("group/INDEX.md", "group.md")
+        self.assertEqual(res_demote.removed_empty_dir, "group")
+        self.assertFalse((self.root / "group").exists())
+        self.assertTrue((self.root / "group.md").is_file())
+        kern_after = (self.root / "user" / "kernschmelze.md").read_text(encoding="utf-8")
+        self.assertIn("[[../group]]", kern_after)
+        self.assertIn("[[group#糖氏三摆手|三摆手]]", kern_after)
+
+        # Move an entire directory: user -> members
+        res_dir = self.vault.move("user", "members")
+        self.assertEqual(res_dir.old_path, "user")
+        self.assertEqual(res_dir.new_path, "members")
+        self.assertFalse((self.root / "user").exists())
+        self.assertTrue((self.root / "members" / "kernschmelze.md").is_file())
+        # concept/subMeme.md's link to kernschmelze is updated to members/kernschmelze
+        sub_meme_text = (self.root / "concept" / "subMeme.md").read_text(encoding="utf-8")
+        self.assertIn("../members/kernschmelze", sub_meme_text)
+
+        # Guards: cannot move root INDEX.md, invalid camelCase, or move directory into itself
+        with self.assertRaises(VaultError):
+            self.vault.move("INDEX.md", "rootBackup.md")
+        with self.assertRaises(VaultError):
+            self.vault.move("group.md", "BadName.md")
+        with self.assertRaises(VaultError):
+            self.vault.move("members", "members/nested")
+
+    def test_delete_soft_trash_invisible_and_backlink_guards(self) -> None:
+        # Create two notes so we can test merge-with-redirect and force delete
+        self.vault.write(
+            "user/alice.md",
+            "---\naliases: [Alice]\ndescription: 主账号\n---\n\n正文\n",
+        )
+        self.vault.write(
+            "user/aliceAlt.md",
+            "---\naliases: [马甲]\ndescription: 重复条目\n---\n\nUNIQUE_TRASH_MARKER_999\n",
+        )
+        self.vault.patch(
+            "group.md",
+            "QQ群: 123456",
+            "QQ群: 123456\n常驻：[[user/aliceAlt|小号]]",
+        )
+
+        # Deleting without redirect_to or force is blocked because group.md links to aliceAlt
+        with self.assertRaises(VaultError) as ctx:
+            self.vault.delete("user/aliceAlt.md")
+        self.assertIn("group.md", str(ctx.exception))
+        self.assertTrue((self.root / "user" / "aliceAlt.md").is_file())
+
+        # Merge workflow: delete with redirect_to rewrites links and moves file into .trash/
+        del_res = self.vault.delete("user/aliceAlt.md", redirect_to="user/alice.md")
+        self.assertEqual(del_res.deleted_path, "user/aliceAlt.md")
+        self.assertEqual(del_res.redirected_to, "user/alice.md")
+        self.assertIsNotNone(del_res.trash_path)
+        self.assertTrue((self.root / del_res.trash_path).is_file())
+        self.assertFalse((self.root / "user" / "aliceAlt.md").exists())
+
+        # Link in group.md now points to user/alice with alias preserved
+        group_text = (self.root / "group.md").read_text(encoding="utf-8")
+        self.assertIn("[[user/alice|小号]]", group_text)
+        self.assertNotIn("aliceAlt", group_text)
+
+        # .trash/ MUST be completely invisible to read, tree, search, backlinks, and direct access
+        self.assertNotIn(".trash", self.vault.read(""))
+        self.assertNotIn(".trash", self.vault.list_tree(max_depth=5))
+        self.assertEqual(self.vault.search("UNIQUE_TRASH_MARKER_999"), [])
+        self.assertEqual(self.vault.search("aliceAlt"), [])
+        with self.assertRaises(VaultError):
+            self.vault.read(".trash")
+        with self.assertRaises(VaultError):
+            self.vault.read(del_res.trash_path)
+
+        # Force delete works even when backlinks exist
+        force_res = self.vault.delete("user/alice.md", force=True)
+        self.assertFalse((self.root / "user" / "alice.md").exists())
+        self.assertTrue((self.root / force_res.trash_path).is_file())
+
+        # Cannot delete root INDEX.md or non-empty directory
+        with self.assertRaises(VaultError):
+            self.vault.delete("INDEX.md")
+        with self.assertRaises(VaultError):
+            self.vault.delete("user")
+
+        # Deleting empty directory succeeds
+        empty_dir = self.root / "emptyCat"
+        empty_dir.mkdir()
+        dir_res = self.vault.delete("emptyCat")
+        self.assertEqual(dir_res.deleted_path, "emptyCat/")
+        self.assertIsNone(dir_res.trash_path)
+        self.assertFalse(empty_dir.exists())
+
+    def test_backlinks_appended_on_read_and_after_move(self) -> None:
         # user/kernschmelze.md links to group.md twice on the same line -> deduplicated to 1 hit
         group_out = self.vault.read("group.md")
         self.assertIn("[Auto-generated Backlinks", group_out)
@@ -232,8 +338,8 @@ class MemoryVaultTest(unittest.TestCase):
         kern_out2 = self.vault.read("user/kernschmelze.md")
         self.assertIn("- user/alice.md:6 |", kern_out2)
 
-        # After promoting group.md -> group/INDEX.md, reading directory 'group' still shows backlinks
-        self.vault.promote("group")
+        # After moving group.md -> group/INDEX.md, reading directory 'group' still shows backlinks
+        self.vault.move("group.md", "group/INDEX.md")
         promoted_dir_out = self.vault.read("group")
         self.assertIn("[Auto-generated Backlinks", promoted_dir_out)
         self.assertIn("- user/kernschmelze.md:8 |", promoted_dir_out)
@@ -265,7 +371,10 @@ class MemoryVaultTest(unittest.TestCase):
         self.assertNotIn("frontmatter warning", user_out)
         group_out = template_vault.read("group")
         self.assertIn("[Auto-generated Backlinks", group_out)
-        self.assertIn("user/exampleUser.md", group_out)
+        self.assertIn("user/INDEX.md", group_out)
+        example_out = template_vault.read("user/exampleUser")
+        self.assertIn("[Auto-generated Backlinks", example_out)
+        self.assertIn("group.md", example_out)
 
 
 if __name__ == "__main__":

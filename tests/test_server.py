@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+import tempfile
 import unittest
 
 try:
@@ -14,47 +15,148 @@ except ImportError:
     HAS_MCP = False
 
 
+def _create_fixture_vault(root: Path) -> None:
+    (root / "INDEX.md").write_text(
+        "---\naliases: root\ndescription: test vault\n---\n\n# Rules\n",
+        encoding="utf-8",
+    )
+    (root / "group.md").write_text(
+        "---\naliases: [群聊]\ndescription: groups\n---\n\n群友：[[user/alice]]\n",
+        encoding="utf-8",
+    )
+    (root / "concept.md").write_text(
+        "---\naliases: [概念]\ndescription: concepts\n---\n\n说明\n",
+        encoding="utf-8",
+    )
+    (root / "user").mkdir()
+    (root / "user" / "INDEX.md").write_text(
+        "---\naliases: [用户]\ndescription: users\n---\n\n参考 [[../group]]\n",
+        encoding="utf-8",
+    )
+    (root / "user" / "alice.md").write_text(
+        "---\naliases: [Alice]\ndescription: main user\n---\n\n正文\n",
+        encoding="utf-8",
+    )
+
+
 @unittest.skipUnless(HAS_MCP, "mcp v2 SDK not installed in this Python environment")
 class MCPServerIntegrationTest(unittest.TestCase):
     def test_in_memory_modern_and_legacy_clients(self) -> None:
-        template_dir = Path(__file__).resolve().parents[1] / "template"
-        server = create_server(root=template_dir)
-
         async def run_check(mode: str) -> None:
-            async with Client(server, mode=mode) as client:
-                self.assertIn("mem_read", client.instructions or "")
-                tools_res = await client.list_tools()
-                tool_names = {t.name for t in tools_res.tools}
-                self.assertEqual(
-                    tool_names,
-                    {"mem_read", "mem_search", "mem_patch", "mem_write", "mem_promote", "mem_tree"},
-                )
+            with tempfile.TemporaryDirectory() as tmp:
+                vault_dir = Path(tmp) / "vault"
+                vault_dir.mkdir()
+                _create_fixture_vault(vault_dir)
+                server = create_server(root=vault_dir)
 
-                read_res = await client.call_tool("mem_read", {"path": ""})
-                self.assertFalse(read_res.is_error)
-                text = "".join(getattr(block, "text", "") for block in read_res.content)
-                self.assertIn("# Directory: /", text)
-                self.assertIn("[[user/INDEX]]", text)
+                async with Client(server, mode=mode) as client:
+                    self.assertIn("mem_read", client.instructions or "")
+                    tools_res = await client.list_tools()
+                    tool_names = {t.name for t in tools_res.tools}
+                    self.assertEqual(
+                        tool_names,
+                        {
+                            "mem_read",
+                            "mem_search",
+                            "mem_patch",
+                            "mem_write",
+                            "mem_move",
+                            "mem_delete",
+                            "mem_tree",
+                        },
+                    )
 
-                group_res = await client.call_tool("mem_read", {"path": "group"})
-                self.assertFalse(group_res.is_error)
-                group_text = "".join(getattr(block, "text", "") for block in group_res.content)
-                self.assertIn("[Auto-generated Backlinks", group_text)
-                self.assertIn("user/exampleUser.md", group_text)
+                    read_res = await client.call_tool("mem_read", {"path": ""})
+                    self.assertFalse(read_res.is_error)
+                    text = "".join(getattr(block, "text", "") for block in read_res.content)
+                    self.assertIn("# Directory: /", text)
+                    self.assertIn("[[user/INDEX]]", text)
 
-                group_no_bl = await client.call_tool(
-                    "mem_read",
-                    {"path": "group", "include_backlinks": False},
-                )
-                group_no_bl_text = "".join(getattr(block, "text", "") for block in group_no_bl.content)
-                self.assertNotIn("[Auto-generated Backlinks", group_no_bl_text)
+                    group_res = await client.call_tool("mem_read", {"path": "group"})
+                    self.assertFalse(group_res.is_error)
+                    group_text = "".join(getattr(block, "text", "") for block in group_res.content)
+                    self.assertIn("[Auto-generated Backlinks", group_text)
+                    self.assertIn("user/INDEX.md", group_text)
 
-                resources_res = await client.list_resources()
-                uris = {str(r.uri) for r in resources_res.resources}
-                self.assertIn("memory://index", uris)
+                    group_no_bl = await client.call_tool(
+                        "mem_read",
+                        {"path": "group", "include_backlinks": False},
+                    )
+                    group_no_bl_text = "".join(
+                        getattr(block, "text", "") for block in group_no_bl.content
+                    )
+                    self.assertNotIn("[Auto-generated Backlinks", group_no_bl_text)
+
+                    # mem_move: promote group.md -> group/INDEX.md
+                    move_res = await client.call_tool(
+                        "mem_move",
+                        {"src": "group.md", "dst": "group/INDEX.md"},
+                    )
+                    move_text = "".join(getattr(block, "text", "") for block in move_res.content)
+                    self.assertIn("Moved 'group.md' -> 'group/INDEX.md'", move_text)
+                    self.assertIn("user/INDEX.md", move_text)
+
+                    # mem_delete: merge/redirect alice -> concept
+                    del_res = await client.call_tool(
+                        "mem_delete",
+                        {"path": "user/alice.md", "redirect_to": "concept.md"},
+                    )
+                    del_text = "".join(getattr(block, "text", "") for block in del_res.content)
+                    self.assertIn("Deleted 'user/alice.md'", del_text)
+                    self.assertIn(".trash/", del_text)
+                    self.assertIn("group/INDEX.md", del_text)
+
+                    # Ensure .trash does not appear in mem_tree or mem_search
+                    tree_res = await client.call_tool("mem_tree", {"max_depth": 4})
+                    tree_text = "".join(getattr(block, "text", "") for block in tree_res.content)
+                    self.assertNotIn(".trash", tree_text)
+
+                    search_res = await client.call_tool("mem_search", {"query": "main user"})
+                    search_text = "".join(getattr(block, "text", "") for block in search_res.content)
+                    self.assertIn("No matches found", search_text)
+
+                    resources_res = await client.list_resources()
+                    uris = {str(r.uri) for r in resources_res.resources}
+                    self.assertIn("memory://index", uris)
 
         asyncio.run(run_check("auto"))
         asyncio.run(run_check("legacy"))
+
+    def test_custom_prompts_toml_overrides_mcp_metadata(self) -> None:
+        async def run_check() -> None:
+            with tempfile.TemporaryDirectory() as tmp:
+                vault_dir = Path(tmp) / "vault"
+                vault_dir.mkdir()
+                _create_fixture_vault(vault_dir)
+
+                custom_toml = Path(tmp) / "custom_prompts.toml"
+                custom_toml.write_text(
+                    "[server]\n"
+                    "append_root_view = false\n"
+                    "instructions = '''Custom Server Instructions'''\n\n"
+                    "[resources]\n"
+                    "root_index = '''Custom Root Resource Desc'''\n\n"
+                    "[tools]\n"
+                    "mem_patch = '''Custom Patch Description'''\n",
+                    encoding="utf-8",
+                )
+
+                server = create_server(root=vault_dir, prompts_path=custom_toml)
+                async with Client(server, mode="auto") as client:
+                    self.assertEqual(client.instructions, "Custom Server Instructions")
+                    tools_res = await client.list_tools()
+                    by_name = {t.name: t.description for t in tools_res.tools}
+                    self.assertEqual(by_name["mem_patch"], "Custom Patch Description")
+                    # Unmodified tool still gets its default description
+                    self.assertIn("mem_read", by_name["mem_read"] or "")
+
+                    resources_res = await client.list_resources()
+                    root_res = next(
+                        r for r in resources_res.resources if str(r.uri) == "memory://index"
+                    )
+                    self.assertEqual(root_res.description, "Custom Root Resource Desc")
+
+        asyncio.run(run_check())
 
 
 if __name__ == "__main__":
