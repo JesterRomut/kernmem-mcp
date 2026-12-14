@@ -21,7 +21,7 @@ def _build_instructions(vault: MemoryVault, prompts: PromptConfig) -> str:
     if not prompts.append_root_view:
         return base
     try:
-        root_view = vault.read("", include_backlinks=False).strip()
+        root_view = vault.read("", include_backlinks=False, relative_time=False).strip()
     except VaultError:
         root_view = ""
     if not root_view:
@@ -42,6 +42,7 @@ def create_server(
     strict_frontmatter: bool = True,
     max_index_entries: int = 100,
     max_backlinks: int = 20,
+    max_read_lines: int = 200,
     prompts_path: str | Path | None = None,
 ) -> MCPServer:
     prompts = load_prompts(prompts_path)
@@ -51,6 +52,7 @@ def create_server(
         strict_frontmatter=strict_frontmatter,
         max_index_entries=max_index_entries,
         max_backlinks=max_backlinks,
+        max_read_lines=max_read_lines,
         prompts=prompts,
     )
     mcp = MCPServer(
@@ -90,12 +92,16 @@ def create_server(
     @mcp.tool(description=prompts.tools["mem_read"], annotations=read_only_annotations)
     def mem_read(
         path: str = "",
+        offset: int = 1,
+        limit: int | None = None,
         max_entries: int | None = None,
         include_backlinks: bool = True,
     ) -> str:
         try:
             return vault.read(
                 path,
+                offset=offset,
+                limit=limit,
                 max_entries=max_entries,
                 include_backlinks=include_backlinks,
             )
@@ -261,6 +267,12 @@ def main(argv: list[str] | None = None) -> None:
         help="Default maximum backlinks appended to mem_read results (default: 20).",
     )
     parser.add_argument(
+        "--max-read-lines",
+        type=int,
+        default=int(os.environ.get("MEM_MCP_MAX_READ_LINES", "200")),
+        help="Default maximum lines returned when reading a single file (default: 200).",
+    )
+    parser.add_argument(
         "--transport",
         choices=("stdio", "sse", "streamable-http"),
         default=os.environ.get("MEM_MCP_TRANSPORT", "stdio"),
@@ -290,6 +302,7 @@ def main(argv: list[str] | None = None) -> None:
             strict_frontmatter=not args.no_strict_frontmatter,
             max_index_entries=args.max_index_entries,
             max_backlinks=args.max_backlinks,
+            max_read_lines=args.max_read_lines,
             prompts_path=args.prompts,
         )
     except (VaultError, PromptConfigError) as exc:

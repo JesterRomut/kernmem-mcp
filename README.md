@@ -27,7 +27,7 @@
 
 | 工具                                                          | 作用                                                                                                                                                                                                                    |
 | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mem_read(path="", max_entries=None, include_backlinks=True)` | 读指定 `.md`；若 `path` 为目录或 `""`，返回该目录 `INDEX.md` 正文 + 由子项 frontmatter 实时生成的索引表（如需读 `INDEX.md` 原始 YAML 以便修改，直接传 `"<目录>/INDEX.md"`）；有其他笔记引用时末尾自动附带只读 Backlinks |
+| `mem_read(path="", offset=1, limit=None, max_entries=None, include_backlinks=True)` | 读指定 `.md`（默认最多返回 200 行，支持 `offset`/`limit` 按行翻页续读）；若 `path` 为目录或 `""`，返回该目录 `INDEX.md` 正文 + 实时生成的索引表（含别名、描述、大小与相对更新时间）；有其他笔记引用时末尾自动附带只读 Backlinks |
 | `mem_search(query, path="", regex=False, max_results=30)`     | 全库全文检索（包含 frontmatter 的别名/ID 与正文，大小写不敏感）                                                                                                                                                         |
 | `mem_patch(path, old_text, new_text, replace_all=False)`      | 精确局部替换；写入前自动校验 YAML frontmatter 语法并防止误删 frontmatter                                                                                                                                                |
 | `mem_write(path, content, overwrite=False)`                   | 新建 `.md`（默认校验小写驼峰命名与 YAML frontmatter，防误覆盖已有非空文件）                                                                                                                                             |
@@ -65,6 +65,7 @@ mem-mcp --root /path/to/oz_mem
 | `--no-strict-frontmatter` | `MEM_MCP_STRICT_FRONTMATTER=false` | 开启校验             | 关闭新建文件必须带 YAML frontmatter 的校验               |
 | `--max-index-entries`     | `MEM_MCP_MAX_INDEX_ENTRIES`        | `100`                | 目录实时索引默认最多展示条数                             |
 | `--max-backlinks`         | `MEM_MCP_MAX_BACKLINKS`            | `20`                 | `mem_read` 末尾默认最多附带的反向链接条数                |
+| `--max-read-lines`        | `MEM_MCP_MAX_READ_LINES`           | `200`                | `mem_read` 读单文件时默认最多返回行数                    |
 | `--transport`             | `MEM_MCP_TRANSPORT`                | `stdio`              | `stdio` / `sse` / `streamable-http`                      |
 | `--host` / `--port`       | `MEM_MCP_HOST` / `MEM_MCP_PORT`    | `127.0.0.1` / `8765` | HTTP/SSE 绑定地址与端口                                  |
 

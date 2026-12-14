@@ -9,6 +9,7 @@ import unittest
 
 try:
     from mcp import Client
+    from core.prompts import load_prompts
     from core.server import create_server
     HAS_MCP = True
 except ImportError:
@@ -51,6 +52,9 @@ class MCPServerIntegrationTest(unittest.TestCase):
 
                 async with Client(server, mode=mode) as client:
                     self.assertIn("mem_read", client.instructions or "")
+                    # Static startup root view uses YYYY-MM-DD instead of relative time
+                    self.assertRegex(client.instructions or "", r"\|\s*\d{4}-\d{2}-\d{2}\s*\|")
+                    self.assertNotIn("刚刚", client.instructions or "")
                     tools_res = await client.list_tools()
                     tool_names = {t.name for t in tools_res.tools}
                     self.assertEqual(
@@ -71,11 +75,23 @@ class MCPServerIntegrationTest(unittest.TestCase):
                     text = "".join(getattr(block, "text", "") for block in read_res.content)
                     self.assertIn("# 目录：/", text)
                     self.assertIn("[[user/INDEX]]", text)
+                    self.assertIn("| 路径 | 别名 | 描述 | 大小 | 更新 |", text)
+                    self.assertIn("| 1项 | 刚刚 |", text)
 
+                    # Test offset/limit over MCP tool call
+                    paged_res = await client.call_tool(
+                        "mem_read",
+                        {"path": "group.md", "offset": 2, "limit": 3, "include_backlinks": False},
+                    )
+                    self.assertFalse(paged_res.is_error)
+                    paged_text = "".join(getattr(b, "text", "") for b in paged_res.content)
+                    self.assertIn("当前显示第 2–4 行", paged_text)
+
+                    banner = load_prompts().messages["backlinks_banner"]
                     group_res = await client.call_tool("mem_read", {"path": "group"})
                     self.assertFalse(group_res.is_error)
                     group_text = "".join(getattr(block, "text", "") for block in group_res.content)
-                    self.assertIn("[自动生成的反向链接", group_text)
+                    self.assertIn(banner, group_text)
                     self.assertIn("user/INDEX.md", group_text)
 
                     group_no_bl = await client.call_tool(
@@ -85,7 +101,7 @@ class MCPServerIntegrationTest(unittest.TestCase):
                     group_no_bl_text = "".join(
                         getattr(block, "text", "") for block in group_no_bl.content
                     )
-                    self.assertNotIn("[自动生成的反向链接", group_no_bl_text)
+                    self.assertNotIn(banner, group_no_bl_text)
 
                     # mem_move: promote group.md -> group/INDEX.md
                     move_res = await client.call_tool(
@@ -155,7 +171,7 @@ class MCPServerIntegrationTest(unittest.TestCase):
                     by_name = {t.name: t.description for t in tools_res.tools}
                     self.assertEqual(by_name["mem_patch"], "Custom Patch Description")
                     # Unmodified tool still gets its default description
-                    self.assertIn("mem_read", by_name["mem_read"] or "")
+                    self.assertEqual(by_name["mem_read"], load_prompts().tools["mem_read"])
 
                     resources_res = await client.list_resources()
                     root_res = next(

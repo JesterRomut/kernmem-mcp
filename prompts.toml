@@ -25,14 +25,16 @@ root_index = '''
 
 [tools]
 mem_read = '''
-读取指定 .md 记忆。
+读取指定 .md 记忆。通过 offset 、 limit 定点读取长文件。
 
-当 path 为目录时，返回该目录 INDEX.md 内容，并附带由所有直接子项的索引表，由 YAML frontmatter 实时生成。若要读取 INDEX.md 本身的 YAML frontmatter，显式传入 "<目录>/INDEX.md"。
+当 path 为目录时，返回该目录 INDEX.md 内容，并附带所有直接子项的索引表，由 YAML frontmatter 实时生成。若要读取 INDEX.md 本身的 YAML frontmatter，显式传入 "<目录>/INDEX.md"。
 
 参数：
   path: 相对路径（如 ""、"group"、"group.md"、"user/INDEX.md"、"user/alice"）。传入空字符串时读取根目录。
+  offset: 可选，默认 1。读取单个文件时的起始行号，从 1 开始。
+  limit: 可选，默认 200。读取单个文件时最多返回的行数。
   max_entries: 可选。限制目录实时索引表最多展示的条目数。
-  include_backlinks: 默认 true，为true时在末尾附带其他记忆的只读反向链接。
+  include_backlinks: 默认 true，为true时在末尾追加来自其它记忆的只读反向链接。
 '''
 
 mem_search = '''
@@ -115,16 +117,26 @@ dir_header = "# 目录：{path}"
 dir_aliases = "别名：{aliases}"
 dir_description = "描述：{description}"
 dir_missing_index = "（当前目录缺少 INDEX.md）"
-file_header = "# 文件：{path}"
+file_header = "# 文件：{path}（共 {total_lines} 行，更新于 {updated}）"
 file_empty = "（空文件）"
+file_range_more = "*(当前显示第 {start}–{end} 行，共 {total} 行；继续阅读请传 offset={next_offset}，或使用 mem_search 定位)*"
+file_range_end = "*(当前显示第 {start}–{end} 行，共 {total} 行，已到文件末尾)*"
 
 # 目录实时索引表
 index_heading = "# 索引"
 index_empty = "（当前目录下暂无子记忆或子目录）"
-index_table_header = "| 路径 | 别名 | 描述 |"
-index_table_separator = "| --- | --- | --- |"
+index_table_header = "| 路径 | 别名 | 描述 | 大小 | 更新 |"
+index_table_separator = "| --- | --- | --- | --- | --- |"
 index_missing_note = "（缺少 INDEX.md）"
 index_truncated = "*(仅展示前 {shown} 条，共 {total} 条；查找具体条目请使用 mem_search)*"
+index_size_dir = "{count}项"
+index_size_file = "{count}行"
+time_just_now = "刚刚"
+time_minutes_ago = "{n}分钟前"
+time_hours_ago = "{n}小时前"
+time_days_ago = "{n}天前"
+time_months_ago = "{n}月前"
+time_years_ago = "{n}年前"
 frontmatter_warning = "[frontmatter 警告：{warning}]"
 
 # 自动反向链接（Backlinks）
@@ -167,6 +179,9 @@ hidden_path_denied = "不允许访问隐藏路径：「{path}」"
 path_escapes_root = "路径超出记忆库根目录范围：「{path}」"
 path_not_found = "找不到记忆路径：「{path}」"
 max_entries_invalid = "max_entries 必须 >= 1。"
+offset_invalid = "offset 必须 >= 1。"
+limit_invalid = "limit 必须 >= 1。"
+offset_out_of_range = "「{path}」共 {total_lines} 行，起始行 offset={offset} 超出范围。"
 max_depth_invalid = "max_depth 必须 >= 1。"
 max_results_invalid = "max_results 必须 >= 1。"
 

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import tempfile
+import time
 import unittest
 
 from core.frontmatter import FrontmatterError, parse_frontmatter, validate_frontmatter
@@ -97,8 +99,9 @@ class MemoryVaultTest(unittest.TestCase):
         root_out = self.vault.read("")
         self.assertIn("# 目录：/", root_out)
         self.assertIn("根目录仅放规则", root_out)
-        self.assertIn("| [[user/INDEX]] | 用户, 群友 | 我记得的用户 |", root_out)
-        self.assertIn("| [[group]] | 糖氏三摆手, 123456 | QQ群聊汇总 |", root_out)
+        self.assertIn("| 路径 | 别名 | 描述 | 大小 | 更新 |", root_out)
+        self.assertIn("| [[user/INDEX]] | 用户, 群友 | 我记得的用户 | 1项 | 刚刚 |", root_out)
+        self.assertIn("| [[group]] | 糖氏三摆手, 123456 | QQ群聊汇总 | 9行 | 刚刚 |", root_out)
         # No redundant raw Entries list
         self.assertNotIn("## Entries", root_out)
 
@@ -106,16 +109,107 @@ class MemoryVaultTest(unittest.TestCase):
         self.assertIn("# 目录：user", user_out)
         self.assertIn("别名：用户, 群友", user_out)
         self.assertIn("每位群友单独建一篇笔记。", user_out)
-        self.assertIn("| [[kernschmelze]] | kernschmelze, 10001 | 测试用户 |", user_out)
+        self.assertIn("| [[kernschmelze]] | kernschmelze, 10001 | 测试用户 | 8行 | 刚刚 |", user_out)
 
         # Explicit INDEX.md read returns raw frontmatter for patching
         raw_user_idx = self.vault.read("user/INDEX.md")
-        self.assertIn("# 文件：user/INDEX.md", raw_user_idx)
+        self.assertIn("# 文件：user/INDEX.md（共 6 行，更新于", raw_user_idx)
         self.assertIn("---", raw_user_idx)
 
         # Truncation when max_entries is smaller than child count
         capped = self.vault.read("", max_entries=1)
         self.assertIn("仅展示前 1 条，共 2 条", capped)
+
+    def test_read_line_pagination_and_limits(self) -> None:
+        body_lines = [f"line {i}" for i in range(1, 251)]
+        note_text = "---\naliases: [长文]\ndescription: 超过默认行上限\n---\n" + "\n".join(body_lines) + "\n"
+        self.vault.write("longNote.md", note_text)
+        # 4 frontmatter lines + 250 body lines = 254 total lines
+
+        # Default read caps at 200 lines without line-number prefixes
+        first_page = self.vault.read("longNote.md")
+        self.assertIn("# 文件：longNote.md（共 254 行，更新于", first_page)
+        self.assertIn("line 196", first_page)
+        self.assertNotIn("line 197", first_page)
+        self.assertNotIn("5: line 1", first_page)
+        self.assertIn("当前显示第 1–200 行，共 254 行；继续阅读请传 offset=201", first_page)
+
+        # Continue from offset=201 to EOF
+        second_page = self.vault.read("longNote.md", offset=201)
+        self.assertIn("line 197", second_page)
+        self.assertIn("line 250", second_page)
+        self.assertNotIn("line 196", second_page)
+        self.assertIn("当前显示第 201–254 行，共 254 行，已到文件末尾", second_page)
+
+        # Custom window via offset + limit
+        window = self.vault.read("longNote.md", offset=10, limit=5)
+        self.assertIn("line 6", window)
+        self.assertIn("line 10", window)
+        self.assertNotIn("line 5", window)
+        self.assertNotIn("line 11", window)
+        self.assertIn("当前显示第 10–14 行，共 254 行；继续阅读请传 offset=15", window)
+
+        # Full short file omits pagination footer
+        short_read = self.vault.read("group.md", include_backlinks=False)
+        self.assertIn("# 文件：group.md（共 9 行，更新于", short_read)
+        self.assertNotIn("当前显示第", short_read)
+
+        # Custom vault max_read_lines
+        small_vault = MemoryVault(self.root, max_read_lines=10)
+        small_read = small_vault.read("longNote.md")
+        self.assertIn("当前显示第 1–10 行，共 254 行；继续阅读请传 offset=11", small_read)
+
+        # Validation errors
+        with self.assertRaises(VaultError):
+            self.vault.read("longNote.md", offset=0)
+        with self.assertRaises(VaultError):
+            self.vault.read("longNote.md", limit=0)
+        with self.assertRaises(VaultError):
+            self.vault.read("longNote.md", offset=255)
+
+        # Empty file handles offset=1 and rejects offset>1
+        (self.root / "emptyNote.md").write_text("", encoding="utf-8")
+        empty_out = self.vault.read("emptyNote.md")
+        self.assertIn("（空文件）", empty_out)
+        with self.assertRaises(VaultError):
+            self.vault.read("emptyNote.md", offset=2)
+
+    def test_index_relative_time_dir_latest_mtime_and_move_preserves_mtime(self) -> None:
+        now = time.time()
+        # Format buckets
+        self.assertEqual(self.vault._format_mtime(now - 20, now=now), "刚刚")
+        self.assertEqual(self.vault._format_mtime(now + 10, now=now), "刚刚")
+        self.assertEqual(self.vault._format_mtime(now - 5 * 60, now=now), "5分钟前")
+        self.assertEqual(self.vault._format_mtime(now - 3 * 3600, now=now), "3小时前")
+        self.assertEqual(self.vault._format_mtime(now - 4 * 86400, now=now), "4天前")
+        self.assertEqual(self.vault._format_mtime(now - 45 * 86400, now=now), "1月前")
+        self.assertEqual(self.vault._format_mtime(now - 364 * 86400, now=now), "11月前")
+        self.assertEqual(self.vault._format_mtime(now - 400 * 86400, now=now), "1年前")
+
+        # Set older mtimes on group.md (3 days ago), user/INDEX.md (45 days ago), user/kernschmelze.md (2 hours ago)
+        three_days_ago = now - 3 * 86400
+        forty_five_days_ago = now - 45 * 86400
+        two_hours_ago = now - 2 * 3600
+        os.utime(self.root / "group.md", (three_days_ago, three_days_ago))
+        os.utime(self.root / "user" / "INDEX.md", (forty_five_days_ago, forty_five_days_ago))
+        os.utime(self.root / "user" / "kernschmelze.md", (two_hours_ago, two_hours_ago))
+
+        # Directory mtime reflects newest descendant (kernschmelze.md -> 2小时前)
+        root_rel = self.vault.read("")
+        self.assertIn("| [[user/INDEX]] | 用户, 群友 | 我记得的用户 | 1项 | 2小时前 |", root_rel)
+        self.assertIn("| [[group]] | 糖氏三摆手, 123456 | QQ群聊汇总 | 9行 | 3天前 |", root_rel)
+
+        # Static snapshot (relative_time=False) renders YYYY-MM-DD instead of relative time
+        root_abs = self.vault.read("", relative_time=False)
+        self.assertNotIn("小时前", root_abs)
+        self.assertNotIn("天前", root_abs)
+        self.assertRegex(root_abs, r"\| \[\[group\]\] \| .* \| 9行 \| \d{4}-\d{2}-\d{2} \|")
+
+        # Moving group.md rewrites wikilinks in user/kernschmelze.md WITHOUT bumping kernschmelze.md's mtime
+        before_mtime = (self.root / "user" / "kernschmelze.md").stat().st_mtime
+        self.vault.move("group.md", "group/INDEX.md")
+        after_mtime = (self.root / "user" / "kernschmelze.md").stat().st_mtime
+        self.assertAlmostEqual(before_mtime, after_mtime, places=2)
 
     def test_path_escape_and_hidden_blocked(self) -> None:
         with self.assertRaises(VaultError):

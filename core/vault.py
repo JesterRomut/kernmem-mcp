@@ -10,6 +10,7 @@ import posixpath
 import re
 import shutil
 import tempfile
+import time
 from typing import Iterable
 
 from .frontmatter import (
@@ -62,6 +63,8 @@ class IndexEntry:
     description: str
     is_dir: bool
     note: str = ""
+    size_count: int = 0
+    mtime: float | None = None
 
 
 @dataclass(frozen=True)
@@ -106,6 +109,26 @@ def _escape_md_cell(text: str) -> str:
     return " ".join(text.splitlines()).replace("|", "\\|").strip()
 
 
+def _count_file_lines(path: Path) -> int:
+    try:
+        text = path.read_text(encoding="utf-8")
+        return len(text.splitlines())
+    except UnicodeDecodeError:
+        try:
+            return len(path.read_bytes().splitlines())
+        except OSError:
+            return 0
+    except OSError:
+        return 0
+
+
+def _safe_mtime(path: Path) -> float | None:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
 def _atomic_write_text(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=".mem_mcp_", suffix=".tmp", dir=str(path.parent))
@@ -131,6 +154,7 @@ class MemoryVault:
         strict_frontmatter: bool = True,
         max_index_entries: int = 100,
         max_backlinks: int = 20,
+        max_read_lines: int = 200,
         prompts: PromptConfig | None = None,
     ) -> None:
         self.root = Path(root).expanduser().resolve()
@@ -138,6 +162,7 @@ class MemoryVault:
         self.strict_frontmatter = strict_frontmatter
         self.max_index_entries = max_index_entries
         self.max_backlinks = max_backlinks
+        self.max_read_lines = max_read_lines
         self.prompts = prompts if prompts is not None else load_prompts()
         if not self.root.exists():
             raise VaultError(f"Memory vault root does not exist: {self.root}")
@@ -202,6 +227,61 @@ class MemoryVault:
                 return md_candidate, False
         raise VaultError(self._err("path_not_found", path=raw_path))
 
+    def _count_dir_entries(self, directory: Path) -> int:
+        count = 0
+        try:
+            for child in directory.iterdir():
+                if child.name.startswith("."):
+                    continue
+                if child.is_dir():
+                    count += 1
+                elif child.is_file() and child.suffix.lower() == ".md" and child.name != "INDEX.md":
+                    count += 1
+        except OSError:
+            return 0
+        return count
+
+    def _latest_dir_mtime(self, directory: Path) -> float | None:
+        latest: float | None = None
+        for md_file in self._iter_markdown_files(directory):
+            mt = _safe_mtime(md_file)
+            if mt is not None and (latest is None or mt > latest):
+                latest = mt
+        if latest is not None:
+            return latest
+        return _safe_mtime(directory)
+
+    def _format_mtime(
+        self,
+        mtime: float | None,
+        *,
+        relative: bool = True,
+        include_date: bool = False,
+        now: float | None = None,
+    ) -> str:
+        if mtime is None:
+            return "-"
+        date_str = datetime.fromtimestamp(mtime).strftime("%Y-%m-%d")
+        if not relative:
+            return date_str
+        now_ts = time.time() if now is None else now
+        delta = now_ts - mtime
+        if delta < 60:
+            rel_str = self._msg("time_just_now")
+        elif delta < 3600:
+            rel_str = self._msg("time_minutes_ago", n=int(delta // 60))
+        elif delta < 86400:
+            rel_str = self._msg("time_hours_ago", n=int(delta // 3600))
+        elif delta < 30 * 86400:
+            rel_str = self._msg("time_days_ago", n=int(delta // 86400))
+        elif delta < 365 * 86400:
+            rel_str = self._msg("time_months_ago", n=min(11, max(1, int(delta // (30 * 86400)))))
+        else:
+            rel_str = self._msg("time_years_ago", n=max(1, int(delta // (365 * 86400))))
+        if include_date:
+            return f"{date_str}，{rel_str}"
+        return rel_str
+
     def _collect_index_entries(self, directory: Path) -> list[IndexEntry]:
         entries: list[IndexEntry] = []
         children = sorted(
@@ -213,6 +293,8 @@ class MemoryVault:
                 continue
             if child.is_dir():
                 idx_file = child / "INDEX.md"
+                dir_count = self._count_dir_entries(child)
+                dir_mtime = self._latest_dir_mtime(child)
                 if idx_file.is_file():
                     meta = read_frontmatter_head(idx_file, errors=self.prompts.errors)
                     note = (
@@ -227,6 +309,8 @@ class MemoryVault:
                             description=meta.description,
                             is_dir=True,
                             note=note,
+                            size_count=dir_count,
+                            mtime=dir_mtime,
                         )
                     )
                 else:
@@ -237,6 +321,8 @@ class MemoryVault:
                             description="",
                             is_dir=True,
                             note=self._msg("index_missing_note"),
+                            size_count=dir_count,
+                            mtime=dir_mtime,
                         )
                     )
             elif child.is_file() and child.suffix.lower() == ".md" and child.name != "INDEX.md":
@@ -253,11 +339,19 @@ class MemoryVault:
                         description=meta.description,
                         is_dir=False,
                         note=note,
+                        size_count=_count_file_lines(child),
+                        mtime=_safe_mtime(child),
                     )
                 )
         return entries
 
-    def _render_index_table(self, entries: list[IndexEntry], max_entries: int) -> str:
+    def _render_index_table(
+        self,
+        entries: list[IndexEntry],
+        max_entries: int,
+        *,
+        relative_time: bool = True,
+    ) -> str:
         heading = self._msg("index_heading")
         if not entries:
             return f"{heading}\n\n{self._msg('index_empty')}"
@@ -269,11 +363,20 @@ class MemoryVault:
             self._msg("index_table_header"),
             self._msg("index_table_separator"),
         ]
+        now = time.time()
         for entry in shown:
             aliases_cell = _escape_md_cell(", ".join(entry.aliases))
             desc_parts = [p for p in (entry.description, entry.note) if p]
             desc_cell = _escape_md_cell(" ".join(desc_parts))
-            lines.append(f"| {entry.link} | {aliases_cell} | {desc_cell} |")
+            size_cell = (
+                self._msg("index_size_dir", count=entry.size_count)
+                if entry.is_dir
+                else self._msg("index_size_file", count=entry.size_count)
+            )
+            updated_cell = self._format_mtime(entry.mtime, relative=relative_time, now=now)
+            lines.append(
+                f"| {entry.link} | {aliases_cell} | {desc_cell} | {size_cell} | {updated_cell} |"
+            )
         if total > max_entries:
             lines.append("")
             lines.append(self._msg("index_truncated", shown=max_entries, total=total))
@@ -432,13 +535,21 @@ class MemoryVault:
     def read(
         self,
         path: str = "",
+        offset: int = 1,
+        limit: int | None = None,
         max_entries: int | None = None,
         include_backlinks: bool = True,
+        relative_time: bool = True,
     ) -> str:
         """Read a Markdown note, or a directory's INDEX.md overview + live frontmatter index."""
-        limit = self.max_index_entries if max_entries is None else max_entries
-        if limit < 1:
+        entry_limit = self.max_index_entries if max_entries is None else max_entries
+        if entry_limit < 1:
             raise VaultError(self._err("max_entries_invalid"))
+        if offset < 1:
+            raise VaultError(self._err("offset_invalid"))
+        line_limit = self.max_read_lines if limit is None else limit
+        if line_limit < 1:
+            raise VaultError(self._err("limit_invalid"))
 
         target, is_dir = self._resolve_readable_target(path)
         if is_dir:
@@ -472,7 +583,11 @@ class MemoryVault:
                 sections.append(self._msg("dir_missing_index"))
 
             entries = self._collect_index_entries(target)
-            sections.append(self._render_index_table(entries, max_entries=limit))
+            sections.append(
+                self._render_index_table(
+                    entries, max_entries=entry_limit, relative_time=relative_time
+                )
+            )
             if include_backlinks and index_file.is_file():
                 hits, total = self.find_backlinks(path)
                 backlinks_block = self._render_backlinks(hits, total)
@@ -482,10 +597,58 @@ class MemoryVault:
 
         rel_file = self._to_rel_posix(target)
         content = target.read_text(encoding="utf-8")
-        sections = [
-            self._msg("file_header", path=rel_file),
-            content.rstrip() if content else self._msg("file_empty"),
-        ]
+        all_lines = content.splitlines()
+        total_lines = len(all_lines)
+        updated_label = self._format_mtime(
+            _safe_mtime(target),
+            relative=relative_time,
+            include_date=True,
+        )
+        header = self._msg(
+            "file_header",
+            path=rel_file,
+            total_lines=total_lines,
+            updated=updated_label,
+        )
+        if total_lines == 0:
+            if offset > 1:
+                raise VaultError(
+                    self._err("offset_out_of_range", path=rel_file, offset=offset, total_lines=0)
+                )
+            sections = [header, self._msg("file_empty")]
+        else:
+            if offset > total_lines:
+                raise VaultError(
+                    self._err(
+                        "offset_out_of_range",
+                        path=rel_file,
+                        offset=offset,
+                        total_lines=total_lines,
+                    )
+                )
+            start_idx = offset - 1
+            end_idx = min(start_idx + line_limit, total_lines)
+            sliced_body = "\n".join(all_lines[start_idx:end_idx])
+            sections = [header, sliced_body]
+            if end_idx < total_lines:
+                sections.append(
+                    self._msg(
+                        "file_range_more",
+                        start=offset,
+                        end=end_idx,
+                        total=total_lines,
+                        next_offset=end_idx + 1,
+                    )
+                )
+            elif offset > 1:
+                sections.append(
+                    self._msg(
+                        "file_range_end",
+                        start=offset,
+                        end=end_idx,
+                        total=total_lines,
+                    )
+                )
         if include_backlinks:
             hits, total = self.find_backlinks(rel_file)
             backlinks_block = self._render_backlinks(hits, total)
@@ -766,7 +929,17 @@ class MemoryVault:
 
             new_text = WIKILINK_RE.sub(replace_match, raw)
             if replacements > 0:
+                try:
+                    st = md_file.stat()
+                    orig_times = (st.st_atime_ns, st.st_mtime_ns)
+                except OSError:
+                    orig_times = None
                 _atomic_write_text(md_file, new_text)
+                if orig_times is not None:
+                    try:
+                        os.utime(md_file, ns=orig_times)
+                    except OSError:
+                        pass
                 updated_links.append((curr_rel, replacements))
 
         return updated_links
