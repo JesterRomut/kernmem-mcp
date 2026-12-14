@@ -48,7 +48,7 @@ mem_read = '''
 
 重要提示：在新对话开始与首次需要想起/记住时，调用 mem_read(path="") 阅读根目录指引。
 
-当 path 为目录时，返回该目录 INDEX.md 内容 + 目录索引表，由 YAML frontmatter 实时生成。浏览目录时优先这么做。
+当 path 为目录时，返回该目录 INDEX.md 内容 + 目录索引表，由 YAML frontmatter 实时生成。
 
 仅在需要查看 INDEX.md 本身时才显式传入 ".../INDEX.md"。
 
