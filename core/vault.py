@@ -411,7 +411,7 @@ class MemoryVault:
                     )
                     entries.append(
                         IndexEntry(
-                            link=f"[[{child.name}/INDEX]]",
+                            link=f"{child.name}/",
                             aliases=meta.aliases,
                             description=meta.description,
                             is_dir=True,
@@ -423,7 +423,7 @@ class MemoryVault:
                 else:
                     entries.append(
                         IndexEntry(
-                            link=f"[[{child.name}/INDEX]]",
+                            link=f"{child.name}/",
                             aliases=[],
                             description="",
                             is_dir=True,
@@ -441,7 +441,7 @@ class MemoryVault:
                 )
                 entries.append(
                     IndexEntry(
-                        link=f"[[{child.stem}]]",
+                        link=child.name,
                         aliases=meta.aliases,
                         description=meta.description,
                         is_dir=False,

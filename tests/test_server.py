@@ -74,7 +74,8 @@ class MCPServerIntegrationTest(unittest.TestCase):
                     self.assertFalse(read_res.is_error)
                     text = "".join(getattr(block, "text", "") for block in read_res.content)
                     self.assertIn("# 目录：/", text)
-                    self.assertIn("[[user/INDEX]]", text)
+                    self.assertIn("| user/ |", text)
+                    self.assertNotIn("user/INDEX", text)
                     self.assertIn("| 路径 | 别名 | 描述 | 大小 | 更新 |", text)
                     self.assertIn("| 1项 | 刚刚 |", text)
 

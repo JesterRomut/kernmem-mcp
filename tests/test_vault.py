@@ -101,8 +101,9 @@ class MemoryVaultTest(unittest.TestCase):
         self.assertIn("# 目录：/", root_out)
         self.assertIn("根目录仅放规则", root_out)
         self.assertIn("| 路径 | 别名 | 描述 | 大小 | 更新 |", root_out)
-        self.assertIn("| [[user/INDEX]] | 用户, 群友 | 我记得的用户 | 1项 | 刚刚 |", root_out)
-        self.assertIn("| [[group]] | 糖氏三摆手, 123456 | QQ群聊汇总 | 9行 | 刚刚 |", root_out)
+        self.assertIn("| user/ | 用户, 群友 | 我记得的用户 | 1项 | 刚刚 |", root_out)
+        self.assertIn("| group.md | 糖氏三摆手, 123456 | QQ群聊汇总 | 9行 | 刚刚 |", root_out)
+        self.assertNotIn("user/INDEX", root_out)
         # No redundant raw Entries list
         self.assertNotIn("## Entries", root_out)
 
@@ -110,7 +111,9 @@ class MemoryVaultTest(unittest.TestCase):
         self.assertIn("# 目录：user", user_out)
         self.assertIn("别名：用户, 群友", user_out)
         self.assertIn("每位群友单独建一篇笔记。", user_out)
-        self.assertIn("| [[kernschmelze]] | kernschmelze, 10001 | 测试用户 | 8行 | 刚刚 |", user_out)
+        self.assertIn("| kernschmelze.md | kernschmelze, 10001 | 测试用户 | 8行 | 刚刚 |", user_out)
+        # Trailing slash works identically when reading a directory
+        self.assertEqual(self.vault.read("user/"), user_out)
 
         # Explicit INDEX.md read returns raw frontmatter for patching
         raw_user_idx = self.vault.read("user/INDEX.md")
@@ -197,14 +200,14 @@ class MemoryVaultTest(unittest.TestCase):
 
         # Directory mtime reflects newest descendant (kernschmelze.md -> 2小时前)
         root_rel = self.vault.read("")
-        self.assertIn("| [[user/INDEX]] | 用户, 群友 | 我记得的用户 | 1项 | 2小时前 |", root_rel)
-        self.assertIn("| [[group]] | 糖氏三摆手, 123456 | QQ群聊汇总 | 9行 | 3天前 |", root_rel)
+        self.assertIn("| user/ | 用户, 群友 | 我记得的用户 | 1项 | 2小时前 |", root_rel)
+        self.assertIn("| group.md | 糖氏三摆手, 123456 | QQ群聊汇总 | 9行 | 3天前 |", root_rel)
 
         # Static snapshot (relative_time=False) renders YYYY-MM-DD instead of relative time
         root_abs = self.vault.read("", relative_time=False)
         self.assertNotIn("小时前", root_abs)
         self.assertNotIn("天前", root_abs)
-        self.assertRegex(root_abs, r"\| \[\[group\]\] \| .* \| 9行 \| \d{4}-\d{2}-\d{2} \|")
+        self.assertRegex(root_abs, r"\| group\.md \| .* \| 9行 \| \d{4}-\d{2}-\d{2} \|")
 
         # Moving group.md rewrites wikilinks in user/kernschmelze.md WITHOUT bumping kernschmelze.md's mtime
         before_mtime = (self.root / "user" / "kernschmelze.md").stat().st_mtime
@@ -367,7 +370,7 @@ class MemoryVaultTest(unittest.TestCase):
         msg = self.vault.write("user/aliceSmith.md", valid_note)
         self.assertIn("已新建「user/aliceSmith.md」", msg)
         # Live index immediately reflects the new file without touching user/INDEX.md
-        self.assertIn("| [[aliceSmith]] | Alice | 新群友 |", self.vault.read("user"))
+        self.assertIn("| aliceSmith.md | Alice | 新群友 |", self.vault.read("user"))
 
         # Empty placeholder file can be written without overwrite=True
         (self.root / "concept.md").write_text("", encoding="utf-8")
@@ -387,8 +390,8 @@ class MemoryVaultTest(unittest.TestCase):
         self.assertTrue((self.root / "group" / "INDEX.md").is_file())
 
         root_out = self.vault.read("")
-        self.assertIn("| [[group/INDEX]] | 糖氏三摆手, 123456 | QQ群聊汇总 |", root_out)
-        self.assertNotIn("| [[group]] |", root_out)
+        self.assertIn("| group/ | 糖氏三摆手, 123456 | QQ群聊汇总 |", root_out)
+        self.assertNotIn("| group.md |", root_out)
 
         kern = (self.root / "user" / "kernschmelze.md").read_text(encoding="utf-8")
         self.assertIn("[[../group/INDEX]]", kern)
@@ -558,12 +561,12 @@ class MemoryVaultTest(unittest.TestCase):
         template_vault = MemoryVault(template_dir)
         banner = template_vault.prompts.messages["backlinks_banner"]
         root_out = template_vault.read("")
-        self.assertIn("[[user/INDEX]]", root_out)
-        self.assertIn("[[group]]", root_out)
-        self.assertIn("[[concept]]", root_out)
+        self.assertIn("| user/ |", root_out)
+        self.assertIn("| group.md |", root_out)
+        self.assertIn("| concept.md |", root_out)
         self.assertNotIn("frontmatter 警告", root_out)
         user_out = template_vault.read("user")
-        self.assertIn("[[exampleUser]]", user_out)
+        self.assertIn("| exampleUser.md |", user_out)
         self.assertNotIn("frontmatter 警告", user_out)
         group_out = template_vault.read("group")
         self.assertIn(banner, group_out)
