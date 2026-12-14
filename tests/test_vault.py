@@ -215,6 +215,39 @@ class MemoryVaultTest(unittest.TestCase):
         after_mtime = (self.root / "user" / "kernschmelze.md").stat().st_mtime
         self.assertAlmostEqual(before_mtime, after_mtime, places=2)
 
+    def test_index_sorts_dirs_first_then_mtime_descending(self) -> None:
+        now = time.time()
+        # Two subdirectories: zDir is newer than aDir
+        self.vault.write("aDir/INDEX.md", "---\ndescription: 旧目录\n---\n")
+        self.vault.write("zDir/INDEX.md", "---\ndescription: 新目录\n---\n")
+        # Two files: zNew.md is newer than aOld.md (and even newer than all dirs)
+        self.vault.write("aOld.md", "---\ndescription: 旧文件\n---\n")
+        self.vault.write("zNew.md", "---\ndescription: 新文件\n---\n")
+
+        os.utime(self.root / "aDir" / "INDEX.md", (now - 10 * 86400, now - 10 * 86400))
+        os.utime(self.root / "user" / "INDEX.md", (now - 5 * 86400, now - 5 * 86400))
+        os.utime(self.root / "user" / "kernschmelze.md", (now - 5 * 86400, now - 5 * 86400))
+        os.utime(self.root / "zDir" / "INDEX.md", (now - 2 * 86400, now - 2 * 86400))
+
+        os.utime(self.root / "aOld.md", (now - 20 * 86400, now - 20 * 86400))
+        os.utime(self.root / "group.md", (now - 3 * 86400, now - 3 * 86400))
+        os.utime(self.root / "zNew.md", (now - 60, now - 60))
+
+        root_out = self.vault.read("")
+        pos_zdir = root_out.index("| zDir/ |")
+        pos_user = root_out.index("| user/ |")
+        pos_adir = root_out.index("| aDir/ |")
+        pos_znew = root_out.index("| zNew.md |")
+        pos_group = root_out.index("| group.md |")
+        pos_aold = root_out.index("| aOld.md |")
+
+        # Dirs pinned before files (even though zNew.md is newer than zDir/), each group sorted by mtime desc
+        self.assertLess(pos_zdir, pos_user)
+        self.assertLess(pos_user, pos_adir)
+        self.assertLess(pos_adir, pos_znew)
+        self.assertLess(pos_znew, pos_group)
+        self.assertLess(pos_group, pos_aold)
+
     def test_path_escape_and_hidden_blocked(self) -> None:
         with self.assertRaises(VaultError):
             self.vault.read("../secret.md")

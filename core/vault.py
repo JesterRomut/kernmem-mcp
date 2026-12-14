@@ -391,11 +391,7 @@ class MemoryVault:
 
     def _collect_index_entries(self, directory: Path) -> list[IndexEntry]:
         entries: list[IndexEntry] = []
-        children = sorted(
-            directory.iterdir(),
-            key=lambda p: (not p.is_dir(), p.name.lower()),
-        )
-        for child in children:
+        for child in directory.iterdir():
             if child.name.startswith("."):
                 continue
             if child.is_dir():
@@ -450,6 +446,9 @@ class MemoryVault:
                         mtime=_safe_mtime(child),
                     )
                 )
+        entries.sort(
+            key=lambda e: (not e.is_dir, e.mtime is None, -(e.mtime or 0.0), e.link.lower())
+        )
         return entries
 
     def _render_index_table(
