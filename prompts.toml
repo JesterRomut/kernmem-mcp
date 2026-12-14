@@ -124,7 +124,7 @@ file_range_end = "*(当前显示第 {start}–{end} 行，共 {total} 行，已�
 
 # 目录实时索引表
 index_heading = "# 索引"
-index_empty = "（当前目录下暂无子记忆或子目录）"
+index_empty = "（当前目录为空）"
 index_table_header = "| 路径 | 别名 | 描述 | 大小 | 更新 |"
 index_table_separator = "| --- | --- | --- | --- | --- |"
 index_missing_note = "（缺少 INDEX.md）"
