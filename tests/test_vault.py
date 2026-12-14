@@ -9,6 +9,7 @@ import time
 import unittest
 
 from core.frontmatter import FrontmatterError, parse_frontmatter, validate_frontmatter
+from core.prompts import load_prompts
 from core.vault import MemoryVault, VaultError
 
 
@@ -132,7 +133,7 @@ class MemoryVaultTest(unittest.TestCase):
         self.assertIn("line 196", first_page)
         self.assertNotIn("line 197", first_page)
         self.assertNotIn("5: line 1", first_page)
-        self.assertIn("当前显示第 1–200 行，共 254 行；继续阅读请传 offset=201", first_page)
+        self.assertIn("当前显示第 1–200 行，共 254 行；传入 offset=201 继续阅读", first_page)
 
         # Continue from offset=201 to EOF
         second_page = self.vault.read("longNote.md", offset=201)
@@ -147,7 +148,7 @@ class MemoryVaultTest(unittest.TestCase):
         self.assertIn("line 10", window)
         self.assertNotIn("line 5", window)
         self.assertNotIn("line 11", window)
-        self.assertIn("当前显示第 10–14 行，共 254 行；继续阅读请传 offset=15", window)
+        self.assertIn("当前显示第 10–14 行，共 254 行；传入 offset=15 继续阅读", window)
 
         # Full short file omits pagination footer
         short_read = self.vault.read("group.md", include_backlinks=False)
@@ -157,7 +158,7 @@ class MemoryVaultTest(unittest.TestCase):
         # Custom vault max_read_lines
         small_vault = MemoryVault(self.root, max_read_lines=10)
         small_read = small_vault.read("longNote.md")
-        self.assertIn("当前显示第 1–10 行，共 254 行；继续阅读请传 offset=11", small_read)
+        self.assertIn("当前显示第 1–10 行，共 254 行；传入 offset=11 继续阅读", small_read)
 
         # Validation errors
         with self.assertRaises(VaultError):
@@ -230,6 +231,104 @@ class MemoryVaultTest(unittest.TestCase):
 
         regex_hits = self.vault.search(r"1234\d\d", regex=True)
         self.assertTrue(any(h.path == "group.md" for h in regex_hits))
+
+    def test_search_multi_term_ranking_per_file_cap_snippet_and_context(self) -> None:
+        now = time.time()
+        # Old note with many body matches (alphabetically first: aNoise.md)
+        noise_lines = ["alpha beta" if i % 2 == 0 else f"alpha filler {i}" for i in range(12)]
+        self.vault.write(
+            "aNoise.md",
+            "---\naliases: [杂项]\ndescription: 旧长文\n---\n\n" + "\n".join(noise_lines) + "\n",
+        )
+        old_ts = now - 30 * 86400
+        os.utime(self.root / "aNoise.md", (old_ts, old_ts))
+
+        # Newer note where alpha & beta appear on separate lines (file-level AND)
+        self.vault.write(
+            "zRecent.md",
+            "---\naliases: [alpha]\ndescription: beta相关笔记\n---\n\n"
+            "第一行上下文\n这里只提到了 alpha\n中间一行\n这里只提到了 beta\n末尾上下文\n",
+        )
+        new_ts = now - 60
+        os.utime(self.root / "zRecent.md", (new_ts, new_ts))
+
+        # Note with only alpha (should NOT match 'alpha beta' in non-regex AND mode)
+        self.vault.write(
+            "onlyAlpha.md",
+            "---\naliases: [单个]\ndescription: 只有alpha\n---\n\nalpha only\n",
+        )
+
+        # Multi-keyword AND: both zRecent.md and aNoise.md match, onlyAlpha.md does not;
+        # zRecent.md ranks ahead of aNoise.md because both terms hit frontmatter + newer mtime.
+        res = self.vault.search_detailed("alpha beta")
+        matched_paths = [f.path for f in res.files]
+        self.assertEqual(matched_paths, ["zRecent.md", "aNoise.md"])
+        # Default per-file cap is 5, so aNoise.md (12 matches) is capped to 5 with omitted count 7
+        noise_res = res.files[1]
+        self.assertEqual(noise_res.shown_hits, 5)
+        self.assertEqual(noise_res.omitted_hits, 7)
+        rendered = self.vault.render_search_result(res, "alpha beta")
+        self.assertIn("aNoise.md 另有 7 处命中", rendered)
+        self.assertIn("共 16 条命中，涉及 2 篇记忆", rendered)
+
+        # Exact phrase with space requires regex=True (only aNoise.md has literal 'alpha beta')
+        exact_res = self.vault.search_detailed("alpha beta", regex=True)
+        self.assertEqual([f.path for f in exact_res.files], ["aNoise.md"])
+
+        # Single-file path disables per-file cap so all 12 matches in aNoise.md can be shown
+        single_file_res = self.vault.search_detailed("alpha", path="aNoise.md", max_results=20)
+        self.assertEqual(single_file_res.shown_hits, 12)
+        self.assertEqual(single_file_res.files[0].omitted_hits, 0)
+
+        # Context lines (-C) includes surrounding lines formatted with '- '
+        ctx_res = self.vault.search_detailed("这里只提到了 alpha", path="zRecent.md", regex=True, context_lines=1)
+        ctx_text = self.vault.render_search_result(ctx_res, "这里只提到了 alpha")
+        self.assertIn("zRecent.md:6- 第一行上下文", ctx_text)
+        self.assertIn("zRecent.md:7: 这里只提到了 alpha", ctx_text)
+        self.assertIn("zRecent.md:8- 中间一行", ctx_text)
+
+        with self.assertRaises(VaultError):
+            self.vault.search_detailed("alpha", context_lines=-1)
+
+        # Snippet truncation centers around matched keyword in long line
+        long_line = ("前" * 100) + "KEY_TARGET_999" + ("后" * 100)
+        self.vault.write(
+            "longLine.md",
+            f"---\naliases: [长行]\ndescription: 测试截断\n---\n\n{long_line}\n",
+        )
+        snip_vault = MemoryVault(self.root, search_snippet_max_chars=50)
+        snip_hits = snip_vault.search("KEY_TARGET_999", path="longLine.md")
+        self.assertEqual(len(snip_hits), 1)
+        self.assertLessEqual(len(snip_hits[0].text), 50)
+        self.assertIn("KEY_TARGET_999", snip_hits[0].text)
+        self.assertTrue(snip_hits[0].text.startswith("..."))
+        self.assertTrue(snip_hits[0].text.endswith("..."))
+
+        # Disabling snippet truncation (0) returns full line
+        full_vault = MemoryVault(self.root, search_snippet_max_chars=0)
+        full_hits = full_vault.search("KEY_TARGET_999", path="longLine.md")
+        self.assertEqual(full_hits[0].text, long_line)
+
+    def test_limits_loaded_from_prompts_config(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "custom_limits.toml"
+            cfg_path.write_text(
+                "[limits]\n"
+                "max_read_lines = 4\n"
+                "search_snippet_max_chars = 30\n"
+                "search_max_hits_per_file = 2\n"
+                "backlink_snippet_max_chars = 25\n",
+                encoding="utf-8",
+            )
+            cfg = load_prompts(cfg_path)
+            v = MemoryVault(self.root, prompts=cfg)
+            self.assertEqual(v.max_read_lines, 4)
+            self.assertEqual(v.search_snippet_max_chars, 30)
+            self.assertEqual(v.search_max_hits_per_file, 2)
+            self.assertEqual(v.backlink_snippet_max_chars, 25)
+            # group.md has 9 lines -> capped at 4 lines from prompts.toml [limits]
+            out = v.read("group.md", include_backlinks=False)
+            self.assertIn("当前显示第 1–4 行，共 9 行", out)
 
     def test_patch_validates_frontmatter(self) -> None:
         msg = self.vault.patch("group.md", "QQ群: 123456", "QQ群: 123456\n梗: 测试梗")

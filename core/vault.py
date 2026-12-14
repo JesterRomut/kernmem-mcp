@@ -38,6 +38,31 @@ class SearchHit:
 
 
 @dataclass(frozen=True)
+class SearchLine:
+    path: str
+    line: int
+    text: str
+    is_match: bool = True
+
+
+@dataclass(frozen=True)
+class SearchFileResult:
+    path: str
+    lines: list[SearchLine]
+    total_hits: int
+    shown_hits: int
+    omitted_hits: int
+
+
+@dataclass(frozen=True)
+class SearchResult:
+    files: list[SearchFileResult]
+    shown_hits: int
+    total_hits: int
+    total_files: int
+
+
+@dataclass(frozen=True)
 class MoveResult:
     old_path: str
     new_path: str
@@ -129,6 +154,55 @@ def _safe_mtime(path: Path) -> float | None:
         return None
 
 
+def _truncate_snippet(text: str, max_chars: int) -> str:
+    if max_chars <= 0 or len(text) <= max_chars:
+        return text
+    if max_chars <= 3:
+        return text[:max_chars]
+    return text[: max_chars - 3].rstrip() + "..."
+
+
+def _make_search_snippet(
+    line: str,
+    patterns: list[re.Pattern[str]],
+    max_chars: int,
+) -> str:
+    if max_chars <= 0 or len(line) <= max_chars:
+        return line
+    if max_chars <= 6:
+        return line[:max_chars]
+    match_start: int | None = None
+    match_end: int | None = None
+    for pat in patterns:
+        m = pat.search(line)
+        if m is not None and (match_start is None or m.start() < match_start):
+            match_start = m.start()
+            match_end = m.end()
+    if match_start is None or match_end is None:
+        return _truncate_snippet(line, max_chars)
+    if match_end <= max_chars - 3:
+        return line[: max_chars - 3] + "..."
+    if len(line) - match_start <= max_chars - 3:
+        return "..." + line[len(line) - (max_chars - 3) :]
+    inner = max(1, max_chars - 6)
+    win_start = max(0, match_start - inner // 3)
+    win_end = win_start + inner
+    if win_end > len(line):
+        win_end = len(line)
+        win_start = max(0, win_end - inner)
+    return "..." + line[win_start:win_end] + "..."
+
+
+def _frontmatter_end_line(lines: list[str]) -> int:
+    """Return 1-based closing line number of YAML frontmatter, or 0 if absent."""
+    if not lines or lines[0].lstrip("\ufeff").strip() != "---":
+        return 0
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() in ("---", "..."):
+            return idx + 1
+    return 0
+
+
 def _atomic_write_text(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=".mem_mcp_", suffix=".tmp", dir=str(path.parent))
@@ -152,18 +226,51 @@ class MemoryVault:
         root: str | Path,
         strict_naming: bool = True,
         strict_frontmatter: bool = True,
-        max_index_entries: int = 100,
-        max_backlinks: int = 20,
-        max_read_lines: int = 200,
+        max_index_entries: int | None = None,
+        max_backlinks: int | None = None,
+        max_read_lines: int | None = None,
+        backlink_snippet_max_chars: int | None = None,
+        search_max_results: int | None = None,
+        search_max_hits_per_file: int | None = None,
+        search_snippet_max_chars: int | None = None,
+        tree_max_depth: int | None = None,
         prompts: PromptConfig | None = None,
     ) -> None:
         self.root = Path(root).expanduser().resolve()
         self.strict_naming = strict_naming
         self.strict_frontmatter = strict_frontmatter
-        self.max_index_entries = max_index_entries
-        self.max_backlinks = max_backlinks
-        self.max_read_lines = max_read_lines
         self.prompts = prompts if prompts is not None else load_prompts()
+        limits = self.prompts.limits
+        self.max_index_entries = (
+            limits["max_index_entries"] if max_index_entries is None else max_index_entries
+        )
+        self.max_backlinks = (
+            limits["max_backlinks"] if max_backlinks is None else max_backlinks
+        )
+        self.max_read_lines = (
+            limits["max_read_lines"] if max_read_lines is None else max_read_lines
+        )
+        self.backlink_snippet_max_chars = (
+            limits["backlink_snippet_max_chars"]
+            if backlink_snippet_max_chars is None
+            else backlink_snippet_max_chars
+        )
+        self.search_max_results = (
+            limits["search_max_results"] if search_max_results is None else search_max_results
+        )
+        self.search_max_hits_per_file = (
+            limits["search_max_hits_per_file"]
+            if search_max_hits_per_file is None
+            else search_max_hits_per_file
+        )
+        self.search_snippet_max_chars = (
+            limits["search_snippet_max_chars"]
+            if search_snippet_max_chars is None
+            else search_snippet_max_chars
+        )
+        self.tree_max_depth = (
+            limits["tree_max_depth"] if tree_max_depth is None else tree_max_depth
+        )
         if not self.root.exists():
             raise VaultError(f"Memory vault root does not exist: {self.root}")
         if not self.root.is_dir():
@@ -514,9 +621,7 @@ class MemoryVault:
                 if matched_line:
                     total += 1
                     if len(hits) < cap:
-                        snippet = line.strip()
-                        if len(snippet) > 160:
-                            snippet = snippet[:157].rstrip() + "..."
+                        snippet = _truncate_snippet(line.strip(), self.backlink_snippet_max_chars)
                         hits.append(BacklinkHit(path=src_rel, line=lineno, text=snippet))
         return hits, total
 
@@ -656,9 +761,10 @@ class MemoryVault:
                 sections.append(backlinks_block)
         return "\n\n".join(sections)
 
-    def list_tree(self, path: str = "", max_depth: int = 3) -> str:
+    def list_tree(self, path: str = "", max_depth: int | None = None) -> str:
         """Render a compact tree of Markdown files and directories."""
-        if max_depth < 1:
+        depth_limit = self.tree_max_depth if max_depth is None else max_depth
+        if depth_limit < 1:
             raise VaultError(self._err("max_depth_invalid"))
         target, is_dir = self._resolve_readable_target(path)
         if not is_dir:
@@ -669,7 +775,7 @@ class MemoryVault:
         missing_marker = self._msg("tree_missing_index")
 
         def walk(curr: Path, depth: int, prefix: str) -> None:
-            if depth > max_depth:
+            if depth > depth_limit:
                 return
             entries = [
                 e
@@ -684,7 +790,7 @@ class MemoryVault:
                     has_idx = (entry / "INDEX.md").is_file()
                     suffix = "" if has_idx or not missing_marker else f" {missing_marker}"
                     lines.append(f"{prefix}{branch}{entry.name}/{suffix}")
-                    if depth < max_depth:
+                    if depth < depth_limit:
                         ext = "    " if is_last else "│   "
                         walk(entry, depth + 1, prefix + ext)
                 else:
@@ -701,44 +807,234 @@ class MemoryVault:
                     continue
                 yield Path(dirpath) / fname
 
+    def _compile_search_patterns(self, query: str, regex: bool) -> list[re.Pattern[str]]:
+        if regex:
+            if not query:
+                raise VaultError(self._err("search_query_empty"))
+            try:
+                return [re.compile(query, re.IGNORECASE)]
+            except re.error as exc:
+                raise VaultError(self._err("search_invalid_regex", error=exc)) from exc
+
+        raw_terms = query.split()
+        if not raw_terms:
+            raise VaultError(self._err("search_query_empty"))
+        seen: set[str] = set()
+        patterns: list[re.Pattern[str]] = []
+        for term in raw_terms:
+            key = term.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            patterns.append(re.compile(re.escape(term), re.IGNORECASE))
+        return patterns
+
+    @staticmethod
+    def _select_file_hit_lines(
+        candidates: list[tuple[int, set[int]]],
+        allowance: int,
+    ) -> list[int]:
+        if len(candidates) <= allowance:
+            return [lineno for lineno, _ in candidates]
+        covered: set[int] = set()
+        chosen_indices: set[int] = set()
+        while len(chosen_indices) < allowance:
+            best_idx: int | None = None
+            best_key: tuple[int, int, int] | None = None
+            for idx, (lineno, terms) in enumerate(candidates):
+                if idx in chosen_indices:
+                    continue
+                new_terms = len(terms - covered)
+                key = (new_terms, len(terms), -lineno)
+                if best_key is None or key > best_key:
+                    best_key = key
+                    best_idx = idx
+            if best_idx is None:
+                break
+            chosen_indices.add(best_idx)
+            covered.update(candidates[best_idx][1])
+        return sorted(candidates[idx][0] for idx in chosen_indices)
+
+    def search_detailed(
+        self,
+        query: str,
+        path: str = "",
+        regex: bool = False,
+        max_results: int | None = None,
+        context_lines: int = 0,
+    ) -> SearchResult:
+        """Ranked full-text search with multi-keyword AND, per-file cap, snippets, and context."""
+        patterns = self._compile_search_patterns(query, regex=regex)
+        result_limit = self.search_max_results if max_results is None else max_results
+        if result_limit < 1:
+            raise VaultError(self._err("max_results_invalid"))
+        if context_lines < 0:
+            raise VaultError(self._err("context_lines_invalid"))
+
+        target, is_dir = self._resolve_readable_target(path)
+        files = self._iter_markdown_files(target) if is_dir else [target]
+        path_match_label = self._msg("search_path_match")
+        term_count = len(patterns)
+
+        matched_entries: list[
+            tuple[int, float, str, list[str], list[tuple[int, set[int]]]]
+        ] = []
+
+        for md_file in files:
+            rel = self._to_rel_posix(md_file)
+            path_terms = {idx for idx, pat in enumerate(patterns) if pat.search(rel)}
+            try:
+                text = md_file.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            lines = text.splitlines()
+            fm_end = _frontmatter_end_line(lines)
+
+            candidates: list[tuple[int, set[int]]] = []
+            if path_terms:
+                candidates.append((0, path_terms))
+
+            all_matched_terms: set[int] = set(path_terms)
+            fm_matched_terms: set[int] = set()
+            has_same_line_all = False
+            content_hit_count = 0
+
+            for lineno, line in enumerate(lines, start=1):
+                line_terms = {idx for idx, pat in enumerate(patterns) if pat.search(line)}
+                if not line_terms:
+                    continue
+                candidates.append((lineno, line_terms))
+                all_matched_terms.update(line_terms)
+                content_hit_count += 1
+                if fm_end and lineno <= fm_end:
+                    fm_matched_terms.update(line_terms)
+                if term_count > 1 and len(line_terms) == term_count:
+                    has_same_line_all = True
+
+            if len(all_matched_terms) < term_count or not candidates:
+                continue
+
+            score = len(path_terms) * 100 + len(fm_matched_terms) * 60
+            if has_same_line_all:
+                score += 40
+            score += min(content_hit_count, 10) * 2
+            mtime = _safe_mtime(md_file) or 0.0
+            matched_entries.append((score, mtime, rel, lines, candidates))
+
+        matched_entries.sort(key=lambda item: (-item[0], -item[1], item[2]))
+
+        per_file_cap = self.search_max_hits_per_file if is_dir else 0
+        snippet_max = self.search_snippet_max_chars
+        file_results: list[SearchFileResult] = []
+        shown_hits = 0
+        total_hits = 0
+        total_files = len(matched_entries)
+
+        for _, _, rel, lines, candidates in matched_entries:
+            file_total = len(candidates)
+            total_hits += file_total
+            remaining = result_limit - shown_hits
+            if remaining <= 0:
+                continue
+
+            allowance = min(remaining, per_file_cap) if per_file_cap > 0 else remaining
+            selected_linenos = self._select_file_hit_lines(candidates, allowance)
+            selected_set = set(selected_linenos)
+
+            out_lines: list[SearchLine] = []
+            if 0 in selected_set:
+                out_lines.append(
+                    SearchLine(path=rel, line=0, text=path_match_label, is_match=True)
+                )
+
+            content_match_lines = [ln for ln in selected_linenos if ln > 0]
+            if content_match_lines:
+                if context_lines > 0:
+                    display_linenos: set[int] = set()
+                    total_file_lines = len(lines)
+                    for ln in content_match_lines:
+                        lo = max(1, ln - context_lines)
+                        hi = min(total_file_lines, ln + context_lines)
+                        display_linenos.update(range(lo, hi + 1))
+                    ordered_linenos = sorted(display_linenos)
+                else:
+                    ordered_linenos = content_match_lines
+
+                for ln in ordered_linenos:
+                    raw_line = lines[ln - 1]
+                    is_match = ln in selected_set
+                    snippet = (
+                        _make_search_snippet(raw_line, patterns, snippet_max)
+                        if is_match
+                        else _truncate_snippet(raw_line, snippet_max)
+                    )
+                    out_lines.append(
+                        SearchLine(path=rel, line=ln, text=snippet, is_match=is_match)
+                    )
+
+            shown_in_file = len(selected_linenos)
+            shown_hits += shown_in_file
+            file_results.append(
+                SearchFileResult(
+                    path=rel,
+                    lines=out_lines,
+                    total_hits=file_total,
+                    shown_hits=shown_in_file,
+                    omitted_hits=file_total - shown_in_file,
+                )
+            )
+
+        return SearchResult(
+            files=file_results,
+            shown_hits=shown_hits,
+            total_hits=total_hits,
+            total_files=total_files,
+        )
+
+    def render_search_result(self, result: SearchResult, query: str) -> str:
+        if result.shown_hits == 0:
+            return self._msg("search_no_matches", query=query)
+        out: list[str] = []
+        for file_res in result.files:
+            for item in file_res.lines:
+                key = "search_hit" if item.is_match else "search_context"
+                out.append(self._msg(key, path=item.path, line=item.line, text=item.text))
+            if file_res.omitted_hits > 0:
+                out.append(
+                    self._msg("search_file_more", path=file_res.path, more=file_res.omitted_hits)
+                )
+        if result.total_hits > result.shown_hits:
+            out.append("")
+            out.append(
+                self._msg(
+                    "search_truncated",
+                    shown=result.shown_hits,
+                    total=result.total_hits,
+                    files=result.total_files,
+                )
+            )
+        return "\n".join(out)
+
     def search(
         self,
         query: str,
         path: str = "",
         regex: bool = False,
-        max_results: int = 30,
+        max_results: int | None = None,
     ) -> list[SearchHit]:
-        """Full-text search across Markdown files (including frontmatter aliases/description)."""
-        if not query:
-            raise VaultError(self._err("search_query_empty"))
-        if max_results < 1:
-            raise VaultError(self._err("max_results_invalid"))
-
-        target, is_dir = self._resolve_readable_target(path)
-        flags = re.IGNORECASE
-        try:
-            pattern = re.compile(query if regex else re.escape(query), flags)
-        except re.error as exc:
-            raise VaultError(self._err("search_invalid_regex", error=exc)) from exc
-
-        files = self._iter_markdown_files(target) if is_dir else [target]
+        """Full-text search across Markdown files returning ranked SearchHit items."""
+        result = self.search_detailed(
+            query=query,
+            path=path,
+            regex=regex,
+            max_results=max_results,
+            context_lines=0,
+        )
         hits: list[SearchHit] = []
-        path_match_label = self._msg("search_path_match")
-        for md_file in files:
-            rel = self._to_rel_posix(md_file)
-            if pattern.search(rel):
-                hits.append(SearchHit(path=rel, line=0, text=path_match_label))
-                if len(hits) >= max_results:
-                    return hits
-            try:
-                text = md_file.read_text(encoding="utf-8")
-            except UnicodeDecodeError:
-                continue
-            for lineno, line in enumerate(text.splitlines(), start=1):
-                if pattern.search(line):
-                    hits.append(SearchHit(path=rel, line=lineno, text=line))
-                    if len(hits) >= max_results:
-                        return hits
+        for file_res in result.files:
+            for item in file_res.lines:
+                if item.is_match:
+                    hits.append(SearchHit(path=item.path, line=item.line, text=item.text))
         return hits
 
     def _validate_content_frontmatter(

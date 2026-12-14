@@ -28,7 +28,7 @@
 | 工具                                                          | 作用                                                                                                                                                                                                                    |
 | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `mem_read(path="", offset=1, limit=None, max_entries=None, include_backlinks=True)` | 读指定 `.md`（默认最多返回 200 行，支持 `offset`/`limit` 按行翻页续读）；若 `path` 为目录或 `""`，返回该目录 `INDEX.md` 正文 + 实时生成的索引表（含别名、描述、大小与相对更新时间）；有其他笔记引用时末尾自动附带只读 Backlinks |
-| `mem_search(query, path="", regex=False, max_results=30)`     | 全库全文检索（包含 frontmatter 的别名/ID 与正文，大小写不敏感）                                                                                                                                                         |
+| `mem_search(query, path="", regex=False, max_results=None, context_lines=0)` | 全库全文检索（包含路径、frontmatter 别名与正文，大小写不敏感）；非正则模式按空格拆分多词做文件级 AND 匹配，结果按相关性 + 最近更新时间排序，支持单文件命中限流、围绕关键词裁剪长行摘要与 `context_lines` 上下文；精确含空格短语请传 `regex=True` |
 | `mem_patch(path, old_text, new_text, replace_all=False)`      | 精确局部替换；写入前自动校验 YAML frontmatter 语法并防止误删 frontmatter                                                                                                                                                |
 | `mem_write(path, content, overwrite=False)`                   | 新建 `.md`（默认校验小写驼峰命名与 YAML frontmatter，防误覆盖已有非空文件）                                                                                                                                             |
 | `mem_move(src, dst)`                                          | 移动/重命名笔记或目录（含 `foo.md` ↔ `foo/INDEX.md` 升降级），自动改写全库相关 `[[wikilink]]`                                                                                                                           |
@@ -71,7 +71,7 @@ mem-mcp --root /path/to/oz_mem
 
 ### 自定义提示词与返回文案（`prompts.toml`）
 
-所有发给 LLM 的文本——包括 `[server]` 的 `instructions`、`[resources]` 与 `[tools]` 描述、`[messages]` 工具返回结果/索引表/反链横幅，以及 `[errors]` 报错与护栏提示——全部抽离在 [`prompts.toml`](prompts.toml) 中（使用 Python 标准库 `tomllib`，零额外依赖，支持三单引号 `'''...'''` 原样多行文本和 `{var}` 模板变量，启动时会自动校验键名与占位符拼写）：
+所有发给 LLM 的文本与可调数值阈值——包括 `[server]` 的 `instructions`、`[limits]`（默认读行数、索引条数、反链条数/截断长度、搜索总条数/单文件上限/摘要截断长度、目录树深度）、`[resources]` 与 `[tools]` 描述、`[messages]` 工具返回结果/索引表/反链横幅，以及 `[errors]` 报错与护栏提示——全部抽离在 [`prompts.toml`](prompts.toml) 中（使用 Python 标准库 `tomllib`，零额外依赖，支持三单引号 `'''...'''` 原样多行文本和 `{var}` 模板变量，启动时会自动校验键名、数值范围与占位符拼写；CLI 参数与环境变量优先级高于 `[limits]`）：
 
 - **直接修改**：编辑 `mem_mcp/prompts.toml` 即可生效（需重启 MCP 进程）。
 - **外置局部覆盖**：不想改动仓库默认文件时，可在别处新建一个 TOML，只写需要覆盖的字段，并通过 `--prompts /path/to/my_prompts.toml`（或环境变量 `MEM_MCP_PROMPTS`）加载，未写字段自动沿用默认配置。

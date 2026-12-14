@@ -18,6 +18,25 @@ instructions = '''
 在新会话开始或首次需要想起/记住时，我调用 mem_read(path="") 查看根目录。
 '''
 
+[limits]
+# 各类读取、索引、反链与搜索的默认数值阈值（均支持通过自定义 --prompts 局部覆盖）
+# mem_read 单文件默认最多返回行数
+max_read_lines = 200
+# mem_read 目录索引表默认最多展示条数
+max_index_entries = 100
+# mem_read 末尾默认最多附带的反向链接条数
+max_backlinks = 20
+# 反向链接单行摘要最大字符数（0 表示不截断）
+backlink_snippet_max_chars = 160
+# mem_search 默认最多返回的命中条数
+search_max_results = 30
+# mem_search 单个文件默认最多展示的命中条数（防单文件刷屏，0 表示不限）
+search_max_hits_per_file = 5
+# mem_search 命中行单行最大字符数（围绕关键词裁剪，0 表示不截断）
+search_snippet_max_chars = 160
+# mem_tree 默认展开深度
+tree_max_depth = 3
+
 [resources]
 root_index = '''
 记忆根目录 INDEX.md 及实时索引。
@@ -38,13 +57,16 @@ mem_read = '''
 '''
 
 mem_search = '''
-全文检索记忆库，包含正文与 frontmatter 中的别名，忽略大小写。
+全文检索记忆库（含正文与 frontmatter 别名），忽略大小写，结果按相关性与最近更新时间排序。
+
+非正则模式下，用空格分隔多个关键词会按「同一篇记忆同时包含所有词」检索（不要求在同一行）；如需精确匹配含空格的短语或复杂模式，请传 regex=true。
 
 参数：
-  query: 要检索的关键词或正则。
+  query: 要检索的关键词（空格分隔多词）或正则表达式。
   path: 可选，限定检索的子目录或单个文件路径。
-  regex: 默认 false。为 true 时按正则表达式匹配
-  max_results: 最多返回的命中行数，默认 30。
+  regex: 默认 false。为 true 时按正则表达式精确匹配。
+  max_results: 可选，最多返回的命中条数。
+  context_lines: 可选，默认 0。每条命中前后附带的上下文行数。
 '''
 
 mem_patch = '''
@@ -151,6 +173,9 @@ tree_missing_index = "[缺少 INDEX.md]"
 search_no_matches = "未找到包含「{query}」的匹配内容。"
 search_path_match = "[路径命中]"
 search_hit = "{path}:{line}: {text}"
+search_context = "{path}:{line}- {text}"
+search_file_more = "  ...（{path} 另有 {more} 处命中）"
+search_truncated = "*(仅展示前 {shown} 条，共 {total} 条命中，涉及 {files} 篇记忆；可限定 path 范围或使用更具体的关键词)*"
 
 # mem_patch / mem_write
 patch_done = "已局部修改「{path}」（共替换 {count} 处）。"
@@ -184,6 +209,7 @@ limit_invalid = "limit 必须 >= 1。"
 offset_out_of_range = "「{path}」共 {total_lines} 行，起始行 offset={offset} 超出范围。"
 max_depth_invalid = "max_depth 必须 >= 1。"
 max_results_invalid = "max_results 必须 >= 1。"
+context_lines_invalid = "context_lines 必须 >= 0。"
 
 # mem_search 报错
 search_query_empty = "检索关键词不能为空。"

@@ -131,6 +131,16 @@ class MCPServerIntegrationTest(unittest.TestCase):
                     search_text = "".join(getattr(block, "text", "") for block in search_res.content)
                     self.assertIn("未找到包含", search_text)
 
+                    # Multi-keyword AND + context_lines over MCP tool call
+                    multi_res = await client.call_tool(
+                        "mem_search",
+                        {"query": "群聊 concept", "context_lines": 1},
+                    )
+                    self.assertFalse(multi_res.is_error)
+                    multi_text = "".join(getattr(b, "text", "") for b in multi_res.content)
+                    self.assertIn("group/INDEX.md", multi_text)
+                    self.assertIn("group/INDEX.md:", multi_text)
+
                     resources_res = await client.list_resources()
                     uris = {str(r.uri) for r in resources_res.resources}
                     self.assertIn("memory://index", uris)
@@ -150,6 +160,9 @@ class MCPServerIntegrationTest(unittest.TestCase):
                     "[server]\n"
                     "append_root_view = false\n"
                     "instructions = '''Custom Server Instructions'''\n\n"
+                    "[limits]\n"
+                    "max_read_lines = 3\n"
+                    "search_snippet_max_chars = 20\n\n"
                     "[resources]\n"
                     "root_index = '''Custom Root Resource Desc'''\n\n"
                     "[tools]\n"
@@ -183,6 +196,7 @@ class MCPServerIntegrationTest(unittest.TestCase):
                     group_res = await client.call_tool("mem_read", {"path": "group"})
                     group_text = "".join(getattr(b, "text", "") for b in group_res.content)
                     self.assertIn("[自定义只读反链]", group_text)
+                    self.assertIn("当前显示第 1–3 行", group_text)
 
                     # Custom backlinks banner still triggers patch_backlinks_hint
                     patch_res = await client.call_tool(

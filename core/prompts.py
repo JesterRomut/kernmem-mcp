@@ -19,7 +19,17 @@ TOOL_NAMES = (
 )
 RESOURCE_NAMES = ("root_index",)
 SERVER_KEYS = ("instructions", "append_root_view", "root_view_max_chars", "root_view_heading")
-TOP_LEVEL_SECTIONS = ("server", "resources", "tools", "messages", "errors")
+LIMIT_KEYS: dict[str, int] = {
+    "max_read_lines": 1,
+    "max_index_entries": 1,
+    "max_backlinks": 1,
+    "backlink_snippet_max_chars": 0,
+    "search_max_results": 1,
+    "search_max_hits_per_file": 0,
+    "search_snippet_max_chars": 0,
+    "tree_max_depth": 1,
+}
+TOP_LEVEL_SECTIONS = ("server", "limits", "resources", "tools", "messages", "errors")
 
 MESSAGE_PLACEHOLDERS: dict[str, frozenset[str]] = {
     "error_prefix": frozenset({"error"}),
@@ -53,6 +63,9 @@ MESSAGE_PLACEHOLDERS: dict[str, frozenset[str]] = {
     "search_no_matches": frozenset({"query"}),
     "search_path_match": frozenset(),
     "search_hit": frozenset({"path", "line", "text"}),
+    "search_context": frozenset({"path", "line", "text"}),
+    "search_file_more": frozenset({"path", "more"}),
+    "search_truncated": frozenset({"shown", "total", "files"}),
     "patch_done": frozenset({"path", "count"}),
     "write_created": frozenset({"path"}),
     "write_overwrote": frozenset({"path"}),
@@ -82,6 +95,7 @@ ERROR_PLACEHOLDERS: dict[str, frozenset[str]] = {
     "offset_out_of_range": frozenset({"path", "offset", "total_lines"}),
     "max_depth_invalid": frozenset(),
     "max_results_invalid": frozenset(),
+    "context_lines_invalid": frozenset(),
     "search_query_empty": frozenset(),
     "search_invalid_regex": frozenset({"error"}),
     "patch_old_text_empty": frozenset(),
@@ -154,6 +168,7 @@ class PromptConfig:
     append_root_view: bool
     root_view_max_chars: int
     root_view_heading: str
+    limits: dict[str, int]
     resources: dict[str, str]
     tools: dict[str, str]
     messages: dict[str, str]
@@ -293,6 +308,25 @@ def _apply_overlay(state: dict[str, Any], overlay: dict[str, Any], source: Path)
                 )
             state["root_view_heading"] = val.strip()
 
+    if "limits" in overlay:
+        limits_tbl = overlay["limits"]
+        if not isinstance(limits_tbl, dict):
+            raise PromptConfigError(f"[limits] in '{source}' must be a TOML table.")
+        unknown_limits = sorted(set(limits_tbl.keys()) - set(LIMIT_KEYS.keys()))
+        if unknown_limits:
+            raise PromptConfigError(
+                f"Unknown key(s) under [limits] in '{source}': {', '.join(unknown_limits)}. "
+                f"Allowed keys: {', '.join(sorted(LIMIT_KEYS.keys()))}."
+            )
+        for key, val in limits_tbl.items():
+            min_val = LIMIT_KEYS[key]
+            if isinstance(val, bool) or not isinstance(val, int) or val < min_val:
+                bound_desc = "positive integer (>= 1)" if min_val == 1 else f"integer (>= {min_val})"
+                raise PromptConfigError(
+                    f"[limits].{key} in '{source}' must be a {bound_desc}."
+                )
+            state["limits"][key] = val
+
     _apply_string_section(
         state["resources"],
         overlay,
@@ -332,6 +366,9 @@ def _validate_complete(state: dict[str, Any], source: Path) -> None:
     for key in SERVER_KEYS:
         if key not in state:
             missing.append(f"server.{key}")
+    for key in LIMIT_KEYS:
+        if key not in state["limits"]:
+            missing.append(f"limits.{key}")
     for key in RESOURCE_NAMES:
         if key not in state["resources"]:
             missing.append(f"resources.{key}")
@@ -366,6 +403,7 @@ def load_prompts(
         raise PromptConfigError(f"Default prompts config file not found: '{base_path}'")
 
     state: dict[str, Any] = {
+        "limits": {},
         "resources": {},
         "tools": {},
         "messages": {},
@@ -387,6 +425,7 @@ def load_prompts(
         append_root_view=state["append_root_view"],
         root_view_max_chars=state["root_view_max_chars"],
         root_view_heading=state["root_view_heading"],
+        limits=state["limits"],
         resources=state["resources"],
         tools=state["tools"],
         messages=state["messages"],

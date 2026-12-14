@@ -40,9 +40,9 @@ def create_server(
     root: str | Path,
     strict_naming: bool = True,
     strict_frontmatter: bool = True,
-    max_index_entries: int = 100,
-    max_backlinks: int = 20,
-    max_read_lines: int = 200,
+    max_index_entries: int | None = None,
+    max_backlinks: int | None = None,
+    max_read_lines: int | None = None,
     prompts_path: str | Path | None = None,
 ) -> MCPServer:
     prompts = load_prompts(prompts_path)
@@ -113,19 +113,20 @@ def create_server(
         query: str,
         path: str = "",
         regex: bool = False,
-        max_results: int = 30,
+        max_results: int | None = None,
+        context_lines: int = 0,
     ) -> str:
         try:
-            hits = vault.search(query=query, path=path, regex=regex, max_results=max_results)
+            result = vault.search_detailed(
+                query=query,
+                path=path,
+                regex=regex,
+                max_results=max_results,
+                context_lines=context_lines,
+            )
         except VaultError as exc:
             return _format_error(exc)
-        if not hits:
-            return prompts.render_message("search_no_matches", query=query)
-        lines = [
-            prompts.render_message("search_hit", path=h.path, line=h.line, text=h.text)
-            for h in hits
-        ]
-        return "\n".join(lines)
+        return vault.render_search_result(result, query=query)
 
     @mcp.tool(description=prompts.tools["mem_patch"], annotations=write_annotations)
     def mem_patch(
@@ -211,7 +212,7 @@ def create_server(
         return "\n".join(lines)
 
     @mcp.tool(description=prompts.tools["mem_tree"], annotations=read_only_annotations)
-    def mem_tree(path: str = "", max_depth: int = 3) -> str:
+    def mem_tree(path: str = "", max_depth: int | None = None) -> str:
         try:
             return vault.list_tree(path=path, max_depth=max_depth)
         except VaultError as exc:
@@ -225,6 +226,15 @@ def _parse_bool_env(name: str, default: bool) -> bool:
     if raw is None:
         return default
     return raw.strip().lower() not in ("0", "false", "no", "off", "")
+
+
+def _resolve_optional_int_env(cli_val: int | None, env_name: str) -> int | None:
+    if cli_val is not None:
+        return cli_val
+    raw = os.environ.get(env_name)
+    if raw is None or raw.strip() == "":
+        return None
+    return int(raw)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -257,20 +267,20 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--max-index-entries",
         type=int,
-        default=int(os.environ.get("MEM_MCP_MAX_INDEX_ENTRIES", "100")),
-        help="Default maximum entries returned in a directory's auto-generated index (default: 100).",
+        default=None,
+        help="Override default maximum entries in a directory index (falls back to MEM_MCP_MAX_INDEX_ENTRIES or prompts.toml [limits]).",
     )
     parser.add_argument(
         "--max-backlinks",
         type=int,
-        default=int(os.environ.get("MEM_MCP_MAX_BACKLINKS", "20")),
-        help="Default maximum backlinks appended to mem_read results (default: 20).",
+        default=None,
+        help="Override default maximum backlinks appended to mem_read (falls back to MEM_MCP_MAX_BACKLINKS or prompts.toml [limits]).",
     )
     parser.add_argument(
         "--max-read-lines",
         type=int,
-        default=int(os.environ.get("MEM_MCP_MAX_READ_LINES", "200")),
-        help="Default maximum lines returned when reading a single file (default: 200).",
+        default=None,
+        help="Override default maximum lines returned for a single file (falls back to MEM_MCP_MAX_READ_LINES or prompts.toml [limits]).",
     )
     parser.add_argument(
         "--transport",
@@ -300,9 +310,15 @@ def main(argv: list[str] | None = None) -> None:
             root=args.root,
             strict_naming=not args.no_strict_naming,
             strict_frontmatter=not args.no_strict_frontmatter,
-            max_index_entries=args.max_index_entries,
-            max_backlinks=args.max_backlinks,
-            max_read_lines=args.max_read_lines,
+            max_index_entries=_resolve_optional_int_env(
+                args.max_index_entries, "MEM_MCP_MAX_INDEX_ENTRIES"
+            ),
+            max_backlinks=_resolve_optional_int_env(
+                args.max_backlinks, "MEM_MCP_MAX_BACKLINKS"
+            ),
+            max_read_lines=_resolve_optional_int_env(
+                args.max_read_lines, "MEM_MCP_MAX_READ_LINES"
+            ),
             prompts_path=args.prompts,
         )
     except (VaultError, PromptConfigError) as exc:

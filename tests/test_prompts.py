@@ -9,6 +9,7 @@ import unittest
 from core.prompts import (
     DEFAULT_PROMPTS_PATH,
     ERROR_PLACEHOLDERS,
+    LIMIT_KEYS,
     MESSAGE_PLACEHOLDERS,
     PromptConfigError,
     RESOURCE_NAMES,
@@ -24,6 +25,10 @@ class PromptConfigTest(unittest.TestCase):
         self.assertTrue(cfg.instructions)
         self.assertTrue(cfg.append_root_view)
         self.assertEqual(cfg.root_view_max_chars, 3000)
+        self.assertEqual(set(cfg.limits.keys()), set(LIMIT_KEYS.keys()))
+        self.assertEqual(cfg.limits["max_read_lines"], 200)
+        self.assertEqual(cfg.limits["search_snippet_max_chars"], 160)
+        self.assertEqual(cfg.limits["search_max_hits_per_file"], 5)
         self.assertEqual(set(cfg.tools.keys()), set(TOOL_NAMES))
         self.assertEqual(set(cfg.resources.keys()), set(RESOURCE_NAMES))
         self.assertEqual(set(cfg.messages.keys()), set(MESSAGE_PLACEHOLDERS.keys()))
@@ -42,6 +47,9 @@ class PromptConfigTest(unittest.TestCase):
                 "自定义规则第一行\n"
                 "自定义规则第二行\n"
                 "'''\n\n"
+                "[limits]\n"
+                "max_read_lines = 120\n"
+                "search_snippet_max_chars = 80\n\n"
                 "[tools]\n"
                 "mem_delete = '''自定义删除说明'''\n\n"
                 "[messages]\n"
@@ -54,6 +62,9 @@ class PromptConfigTest(unittest.TestCase):
             cfg = load_prompts(custom)
             self.assertEqual(cfg.instructions, "自定义规则第一行\n自定义规则第二行")
             self.assertFalse(cfg.append_root_view)
+            self.assertEqual(cfg.limits["max_read_lines"], 120)
+            self.assertEqual(cfg.limits["search_snippet_max_chars"], 80)
+            self.assertEqual(cfg.limits["max_backlinks"], default_cfg.limits["max_backlinks"])
             self.assertEqual(cfg.tools["mem_delete"], "自定义删除说明")
             self.assertEqual(cfg.messages["backlinks_banner"], "[自动反链 — 只读]")
             self.assertEqual(
@@ -96,6 +107,26 @@ class PromptConfigTest(unittest.TestCase):
             with self.assertRaises(PromptConfigError):
                 load_prompts(bad_section)
 
+            bad_limit_key = Path(tmp) / "bad_limit_key.toml"
+            bad_limit_key.write_text("[limits]\nunknown_limit = 10\n", encoding="utf-8")
+            with self.assertRaises(PromptConfigError):
+                load_prompts(bad_limit_key)
+
+            bad_limit_val = Path(tmp) / "bad_limit_val.toml"
+            bad_limit_val.write_text("[limits]\nmax_read_lines = 0\n", encoding="utf-8")
+            with self.assertRaises(PromptConfigError):
+                load_prompts(bad_limit_val)
+
+            bad_limit_neg = Path(tmp) / "bad_limit_neg.toml"
+            bad_limit_neg.write_text("[limits]\nsearch_snippet_max_chars = -1\n", encoding="utf-8")
+            with self.assertRaises(PromptConfigError):
+                load_prompts(bad_limit_neg)
+
+            bad_limit_bool = Path(tmp) / "bad_limit_bool.toml"
+            bad_limit_bool.write_text("[limits]\nmax_read_lines = true\n", encoding="utf-8")
+            with self.assertRaises(PromptConfigError):
+                load_prompts(bad_limit_bool)
+
             # Unknown placeholder typo in [messages] or [errors] caught at startup
             bad_placeholder = Path(tmp) / "bad_placeholder.toml"
             bad_placeholder.write_text(
@@ -126,6 +157,7 @@ class PromptConfigTest(unittest.TestCase):
             )
             with self.assertRaises(PromptConfigError) as ctx:
                 load_prompts(default_path=incomplete_default)
+            self.assertIn("limits.max_read_lines", str(ctx.exception))
             self.assertIn("tools.mem_read", str(ctx.exception))
             self.assertIn("messages.backlinks_banner", str(ctx.exception))
             self.assertIn("errors.path_not_found", str(ctx.exception))
