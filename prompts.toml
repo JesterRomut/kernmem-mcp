@@ -15,7 +15,7 @@ root_view_heading = "--- 当前根目录视图 ---"
 
 instructions = '''
 我的记忆由MCP托管。
-在新会话开始或首次需要想起/记住时，我调用 mem_read(path="") 查看根目录。
+在新对话开始与首次需要想起/记住时，我调用 mem_read(path="") 阅读根目录指引。
 '''
 
 [limits]
@@ -45,6 +45,8 @@ root_index = '''
 [tools]
 mem_read = '''
 读取指定 .md 记忆。通过 offset 、 limit 定点读取长文件。
+
+重要提示：在新对话开始与首次需要想起/记住时，调用 mem_read(path="") 阅读根目录指引。
 
 当 path 为目录时，返回该目录 INDEX.md 内容，并附带所有直接子项的索引表，由 YAML frontmatter 实时生成。若要读取 INDEX.md 本身的 YAML frontmatter，显式传入 "<目录>/INDEX.md"。
 
