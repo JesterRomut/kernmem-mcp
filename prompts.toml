@@ -119,7 +119,7 @@ dir_description = "描述：{description}"
 dir_missing_index = "（当前目录缺少 INDEX.md）"
 file_header = "# 文件：{path}（共 {total_lines} 行，更新于 {updated}）"
 file_empty = "（空文件）"
-file_range_more = "*(当前显示第 {start}–{end} 行，共 {total} 行；继续阅读请传 offset={next_offset}，或使用 mem_search 定位)*"
+file_range_more = "*(当前显示第 {start}–{end} 行，共 {total} 行；传入 offset={next_offset} 继续阅读)*"
 file_range_end = "*(当前显示第 {start}–{end} 行，共 {total} 行，已到文件末尾)*"
 
 # 目录实时索引表
@@ -128,7 +128,7 @@ index_empty = "（当前目录为空）"
 index_table_header = "| 路径 | 别名 | 描述 | 大小 | 更新 |"
 index_table_separator = "| --- | --- | --- | --- | --- |"
 index_missing_note = "（缺少 INDEX.md）"
-index_truncated = "*(仅展示前 {shown} 条，共 {total} 条；查找具体条目请使用 mem_search)*"
+index_truncated = "*(仅展示前 {shown} 条，共 {total} 条；用 mem_search 查找具体条目)*"
 index_size_dir = "{count}项"
 index_size_file = "{count}行"
 time_just_now = "刚刚"
@@ -142,7 +142,7 @@ frontmatter_warning = "[frontmatter 警告：{warning}]"
 # 自动反向链接（Backlinks）
 backlinks_banner = "[反向链接 — 只读，不属于文件内容]"
 backlinks_item = "- {path}:{line} | {text}"
-backlinks_truncated = "*(仅展示前 {shown} 条，共 {total} 条反向链接；查看更多请使用 mem_search)*"
+backlinks_truncated = "*(仅展示前 {shown} 条，共 {total} 条反向链接；用 mem_search 查看更多)*"
 
 # mem_tree
 tree_missing_index = "[缺少 INDEX.md]"
