@@ -57,14 +57,16 @@ mem_read = '''
 '''
 
 mem_search = '''
-全文检索记忆库（含正文与 frontmatter 别名），忽略大小写，结果按相关性与最近更新时间排序。
+全文检索记忆库，含正文与 frontmatter 别名。
 
-非正则模式下，用空格分隔多个关键词会按「同一篇记忆同时包含所有词」检索（不要求在同一行）；如需精确匹配含空格的短语或复杂模式，请传 regex=true。
+多个关键词用空格分隔，会按「同一篇记忆同时包含所有词」检索，不要求在同一行。
+
+传入 regex=true 匹配含空格的短语或复杂模式。
 
 参数：
-  query: 要检索的关键词（空格分隔多词）或正则表达式。
+  query: 要检索的关键词，空格分隔。regex=true 时传入正则表达式。
   path: 可选，限定检索的子目录或单个文件路径。
-  regex: 默认 false。为 true 时按正则表达式精确匹配。
+  regex: 默认 false。为 true 时匹配正则表达式。
   max_results: 可选，最多返回的命中条数。
   context_lines: 可选，默认 0。每条命中前后附带的上下文行数。
 '''
@@ -175,7 +177,7 @@ search_path_match = "[路径命中]"
 search_hit = "{path}:{line}: {text}"
 search_context = "{path}:{line}- {text}"
 search_file_more = "  ...（{path} 另有 {more} 处命中）"
-search_truncated = "*(仅展示前 {shown} 条，共 {total} 条命中，涉及 {files} 篇记忆；可限定 path 范围或使用更具体的关键词)*"
+search_truncated = "*(仅展示前 {shown} 条，共 {total} 条命中，涉及 {files} 篇记忆)*"
 
 # mem_patch / mem_write
 patch_done = "已局部修改「{path}」（共替换 {count} 处）。"
