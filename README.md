@@ -34,8 +34,17 @@
 | `mem_move(src, dst)`                                          | 移动/重命名笔记或目录（含 `foo.md` ↔ `foo/INDEX.md` 升降级），自动改写全库相关 `[[wikilink]]`                                                                                                                           |
 | `mem_delete(path, redirect_to=None, force=False)`             | 软删除笔记到隐藏 `.trash/`（或删空目录）；存在反链时默认拦截，合并笔记可传 `redirect_to` 自动重定向全库双链                                                                                                             |
 | `mem_tree(path="", max_depth=3)`                              | 查看目录树概览                                                                                                                                                                                                          |
+| `mem_recent(path="", days=3, limit=20)`                       | 按最近修改时间倒序列出近期更新过的记忆（默认近 3 天，`days=0` 不限天数），用于找回近期活跃记忆或配合后台整理                                                                                                            |
 
 同时暴露 MCP Resource：`memory://index`（根目录实时视图）与服务端 `instructions`。
+
+## 记忆整理
+
+仓库根目录附带了一份平台无关的整理提示词 [`consolidate_prompt.txt`](consolidate_prompt.txt)，可直接用于手动发起整理会话，或粘贴到 AstrBot / 其他 Agent 平台的定时任务中：
+
+- 先通过 `mem_recent()` 定位近期更新的笔记，避免盲扫全库；
+- 内置空转拦截：若近期无实质新增或无积压的未归类事件，不强行改写已有档案；
+- 试运行前建议先对记忆库做一份备份或 `git init && git commit`，整理后通过 `git diff` 验收改动。
 
 ## 安装与启动
 

@@ -67,6 +67,7 @@ class MCPServerIntegrationTest(unittest.TestCase):
                             "mem_move",
                             "mem_delete",
                             "mem_tree",
+                            "mem_recent",
                         },
                     )
 
@@ -131,6 +132,13 @@ class MCPServerIntegrationTest(unittest.TestCase):
                     search_res = await client.call_tool("mem_search", {"query": "main user"})
                     search_text = "".join(getattr(block, "text", "") for block in search_res.content)
                     self.assertIn("未找到包含", search_text)
+
+                    # mem_recent defaults to 3 days and lists recently updated notes
+                    recent_res = await client.call_tool("mem_recent", {})
+                    self.assertFalse(recent_res.is_error)
+                    recent_text = "".join(getattr(b, "text", "") for b in recent_res.content)
+                    self.assertIn("# 最近更新（/，近 3 天）", recent_text)
+                    self.assertIn("| group/INDEX.md |", recent_text)
 
                     # Multi-keyword AND + context_lines over MCP tool call
                     multi_res = await client.call_tool(

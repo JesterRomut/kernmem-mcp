@@ -16,6 +16,7 @@ TOOL_NAMES = (
     "mem_move",
     "mem_delete",
     "mem_tree",
+    "mem_recent",
 )
 RESOURCE_NAMES = ("root_index",)
 SERVER_KEYS = ("instructions", "append_root_view", "root_view_max_chars", "root_view_heading")
@@ -28,6 +29,8 @@ LIMIT_KEYS: dict[str, int] = {
     "search_max_hits_per_file": 0,
     "search_snippet_max_chars": 0,
     "tree_max_depth": 1,
+    "recent_default_days": 0,
+    "recent_max_results": 1,
 }
 TOP_LEVEL_SECTIONS = ("server", "limits", "resources", "tools", "messages", "errors")
 
@@ -60,6 +63,11 @@ MESSAGE_PLACEHOLDERS: dict[str, frozenset[str]] = {
     "backlinks_item": frozenset({"path", "line", "text"}),
     "backlinks_truncated": frozenset({"shown", "total"}),
     "tree_missing_index": frozenset(),
+    "recent_header_days": frozenset({"path", "days"}),
+    "recent_header_all": frozenset({"path"}),
+    "recent_empty_days": frozenset({"days"}),
+    "recent_empty_all": frozenset(),
+    "recent_truncated": frozenset({"shown", "total"}),
     "search_no_matches": frozenset({"query"}),
     "search_path_match": frozenset(),
     "search_hit": frozenset({"path", "line", "text"}),
@@ -94,6 +102,7 @@ ERROR_PLACEHOLDERS: dict[str, frozenset[str]] = {
     "limit_invalid": frozenset(),
     "offset_out_of_range": frozenset({"path", "offset", "total_lines"}),
     "max_depth_invalid": frozenset(),
+    "days_invalid": frozenset(),
     "max_results_invalid": frozenset(),
     "context_lines_invalid": frozenset(),
     "search_query_empty": frozenset(),

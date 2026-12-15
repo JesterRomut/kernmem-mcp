@@ -608,6 +608,49 @@ class MemoryVaultTest(unittest.TestCase):
         self.assertIn(banner, example_out)
         self.assertIn("group.md", example_out)
 
+    def test_list_recent_filters_sorts_and_truncates(self) -> None:
+        now = time.time()
+        old_ts = now - 5 * 86400
+        mid_ts = now - 2 * 3600
+        new_ts = now - 60
+
+        os.utime(self.root / "INDEX.md", (old_ts, old_ts))
+        os.utime(self.root / "user" / "INDEX.md", (old_ts, old_ts))
+        os.utime(self.root / "group.md", (mid_ts, mid_ts))
+        os.utime(self.root / "user" / "kernschmelze.md", (new_ts, new_ts))
+
+        # Default 3-day window excludes 5-day-old files and orders newest-first
+        out = self.vault.list_recent()
+        self.assertIn("# 最近更新（/，近 3 天）", out)
+        self.assertIn("| user/kernschmelze.md |", out)
+        self.assertIn("| group.md |", out)
+        self.assertNotIn("| INDEX.md |", out)
+        self.assertNotIn("| user/INDEX.md |", out)
+        self.assertLess(out.index("user/kernschmelze.md"), out.index("group.md"))
+
+        # days=0 returns all files regardless of age, respecting limit truncation
+        out_all = self.vault.list_recent(days=0, limit=2)
+        self.assertIn("# 最近更新（/，不限时间）", out_all)
+        self.assertIn("仅展示最近 2 篇，共 4 篇", out_all)
+
+        # Subdirectory scope works
+        out_user = self.vault.list_recent(path="user", days=3)
+        self.assertIn("# 最近更新（user，近 3 天）", out_user)
+        self.assertIn("| user/kernschmelze.md |", out_user)
+        self.assertNotIn("| group.md |", out_user)
+
+        # Empty window when nothing updated recently
+        os.utime(self.root / "group.md", (old_ts, old_ts))
+        os.utime(self.root / "user" / "kernschmelze.md", (old_ts, old_ts))
+        out_empty = self.vault.list_recent(days=3)
+        self.assertIn("最近 3 天内没有更新过的记忆。", out_empty)
+
+        # Invalid args raise VaultError
+        with self.assertRaises(VaultError):
+            self.vault.list_recent(days=-1)
+        with self.assertRaises(VaultError):
+            self.vault.list_recent(limit=0)
+
 
 if __name__ == "__main__":
     unittest.main()

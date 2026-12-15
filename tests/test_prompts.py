@@ -29,6 +29,8 @@ class PromptConfigTest(unittest.TestCase):
         self.assertEqual(cfg.limits["max_read_lines"], 200)
         self.assertEqual(cfg.limits["search_snippet_max_chars"], 160)
         self.assertEqual(cfg.limits["search_max_hits_per_file"], 5)
+        self.assertEqual(cfg.limits["recent_default_days"], 3)
+        self.assertEqual(cfg.limits["recent_max_results"], 20)
         self.assertEqual(set(cfg.tools.keys()), set(TOOL_NAMES))
         self.assertEqual(set(cfg.resources.keys()), set(RESOURCE_NAMES))
         self.assertEqual(set(cfg.messages.keys()), set(MESSAGE_PLACEHOLDERS.keys()))

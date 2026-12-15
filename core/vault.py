@@ -234,6 +234,8 @@ class MemoryVault:
         search_max_hits_per_file: int | None = None,
         search_snippet_max_chars: int | None = None,
         tree_max_depth: int | None = None,
+        recent_default_days: int | None = None,
+        recent_max_results: int | None = None,
         prompts: PromptConfig | None = None,
     ) -> None:
         self.root = Path(root).expanduser().resolve()
@@ -270,6 +272,12 @@ class MemoryVault:
         )
         self.tree_max_depth = (
             limits["tree_max_depth"] if tree_max_depth is None else tree_max_depth
+        )
+        self.recent_default_days = (
+            limits["recent_default_days"] if recent_default_days is None else recent_default_days
+        )
+        self.recent_max_results = (
+            limits["recent_max_results"] if recent_max_results is None else recent_max_results
         )
         if not self.root.exists():
             raise VaultError(f"Memory vault root does not exist: {self.root}")
@@ -796,6 +804,81 @@ class MemoryVault:
                     lines.append(f"{prefix}{branch}{entry.name}")
 
         walk(target, 1, "")
+        return "\n".join(lines)
+
+    def list_recent(
+        self,
+        path: str = "",
+        days: int | None = None,
+        limit: int | None = None,
+        *,
+        relative_time: bool = True,
+    ) -> str:
+        """List recently modified Markdown notes sorted newest-first."""
+        window_days = self.recent_default_days if days is None else days
+        if window_days < 0:
+            raise VaultError(self._err("days_invalid"))
+        result_limit = self.recent_max_results if limit is None else limit
+        if result_limit < 1:
+            raise VaultError(self._err("limit_invalid"))
+
+        target, is_dir = self._resolve_readable_target(path)
+        scope_label = self._to_rel_posix(target) or "/"
+        files = list(self._iter_markdown_files(target)) if is_dir else [target]
+
+        now = time.time()
+        cutoff = now - window_days * 86400 if window_days > 0 else None
+
+        candidates: list[tuple[float, str, Path]] = []
+        for md_file in files:
+            mtime = _safe_mtime(md_file)
+            if mtime is None:
+                continue
+            if cutoff is not None and mtime < cutoff:
+                continue
+            candidates.append((mtime, self._to_rel_posix(md_file), md_file))
+
+        candidates.sort(key=lambda item: (-item[0], item[1].lower()))
+
+        header = (
+            self._msg("recent_header_days", path=scope_label, days=window_days)
+            if window_days > 0
+            else self._msg("recent_header_all", path=scope_label)
+        )
+        if not candidates:
+            empty_msg = (
+                self._msg("recent_empty_days", days=window_days)
+                if window_days > 0
+                else self._msg("recent_empty_all")
+            )
+            return f"{header}\n\n{empty_msg}"
+
+        total = len(candidates)
+        shown = candidates[:result_limit]
+        lines = [
+            header,
+            "",
+            self._msg("index_table_header"),
+            self._msg("index_table_separator"),
+        ]
+        for mtime, rel, md_file in shown:
+            meta = read_frontmatter_head(md_file, errors=self.prompts.errors)
+            note = (
+                self._msg("frontmatter_warning", warning=meta.warning)
+                if meta.warning
+                else ""
+            )
+            aliases_cell = _escape_md_cell(", ".join(meta.aliases))
+            desc_parts = [p for p in (meta.description, note) if p]
+            desc_cell = _escape_md_cell(" ".join(desc_parts))
+            size_cell = self._msg("index_size_file", count=_count_file_lines(md_file))
+            updated_cell = self._format_mtime(mtime, relative=relative_time, now=now)
+            lines.append(
+                f"| {rel} | {aliases_cell} | {desc_cell} | {size_cell} | {updated_cell} |"
+            )
+        if total > result_limit:
+            lines.append("")
+            lines.append(self._msg("recent_truncated", shown=result_limit, total=total))
         return "\n".join(lines)
 
     def _iter_markdown_files(self, base: Path) -> Iterable[Path]:

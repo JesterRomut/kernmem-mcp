@@ -218,6 +218,17 @@ def create_server(
         except VaultError as exc:
             return _format_error(exc)
 
+    @mcp.tool(description=prompts.tools["mem_recent"], annotations=read_only_annotations)
+    def mem_recent(
+        path: str = "",
+        days: int | None = None,
+        limit: int | None = None,
+    ) -> str:
+        try:
+            return vault.list_recent(path=path, days=days, limit=limit)
+        except VaultError as exc:
+            return _format_error(exc)
+
     return mcp
 
 

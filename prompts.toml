@@ -36,6 +36,10 @@ search_max_hits_per_file = 5
 search_snippet_max_chars = 160
 # mem_tree 默认展开深度
 tree_max_depth = 3
+# mem_recent 默认回溯天数（0 表示不限天数）
+recent_default_days = 3
+# mem_recent 默认最多返回的笔记条数
+recent_max_results = 20
 
 [resources]
 root_index = '''
@@ -136,6 +140,17 @@ mem_tree = '''
   max_depth: 默认 3。最多展开的目录层级深度。
 '''
 
+mem_recent = '''
+按最近修改时间倒序列出近期更新过的记忆（含别名、描述、行数与更新时间）。
+
+适合用于快速找回近期活跃的群聊/群友，或在整理记忆时定位最近变动过的笔记。
+
+参数：
+  path: 可选，限定查看的子目录或文件路径。默认 "" 表示全库。
+  days: 可选，默认 3。只返回最近 N 天内更新过的记忆；传入 0 表示不限天数，直接按最近修改排序返回。
+  limit: 可选，默认 20。最多返回的记忆条数。
+'''
+
 [messages]
 # 工具调用结果、阅读视图、索引表与反向链接文案（支持 {var} 占位符）
 error_prefix = "错误：{error}"
@@ -174,6 +189,13 @@ backlinks_truncated = "*(仅展示前 {shown} 条，共 {total} 条反向链接�
 
 # mem_tree
 tree_missing_index = "[缺少 INDEX.md]"
+
+# mem_recent
+recent_header_days = "# 最近更新（{path}，近 {days} 天）"
+recent_header_all = "# 最近更新（{path}，不限时间）"
+recent_empty_days = "最近 {days} 天内没有更新过的记忆。"
+recent_empty_all = "当前范围内没有记忆文件。"
+recent_truncated = "*(仅展示最近 {shown} 篇，共 {total} 篇)*"
 
 # mem_search
 search_no_matches = "未找到包含「{query}」的匹配内容。"
@@ -214,6 +236,7 @@ offset_invalid = "offset 必须 >= 1。"
 limit_invalid = "limit 必须 >= 1。"
 offset_out_of_range = "「{path}」共 {total_lines} 行，起始行 offset={offset} 超出范围。"
 max_depth_invalid = "max_depth 必须 >= 1。"
+days_invalid = "days 必须 >= 0。"
 max_results_invalid = "max_results 必须 >= 1。"
 context_lines_invalid = "context_lines 必须 >= 0。"
 
