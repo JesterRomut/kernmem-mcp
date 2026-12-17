@@ -387,14 +387,15 @@ class MemoryVaultTest(unittest.TestCase):
         self.vault.patch("user", "我记得的用户", "我记得的群友")
         self.assertIn("我记得的群友", self.vault.read(""))
 
-    def test_write_frontmatter_naming_and_overwrite_guard(self) -> None:
+    def test_write_frontmatter_and_overwrite_guard(self) -> None:
         valid_note = "---\naliases:\n  - Alice\ndescription: 新群友\n---\n\n# Alice\n"
 
         with self.assertRaises(VaultError):
             self.vault.write("group.md", valid_note)
 
-        with self.assertRaises(VaultError):
-            self.vault.write("user/BadName.md", valid_note)
+        # Kebab-case / date-based names are allowed without code-level naming restrictions
+        msg_date = self.vault.write("journal/2026-01-02.md", valid_note)
+        self.assertIn("已新建「journal/2026-01-02.md」", msg_date)
 
         # Strict frontmatter blocks notes missing frontmatter
         with self.assertRaises(VaultError):
@@ -464,13 +465,14 @@ class MemoryVaultTest(unittest.TestCase):
         sub_meme_text = (self.root / "concept" / "subMeme.md").read_text(encoding="utf-8")
         self.assertIn("../members/kernschmelze", sub_meme_text)
 
-        # Guards: cannot move root INDEX.md, invalid camelCase, or move directory into itself
+        # Guards: cannot move root INDEX.md or move directory into itself
         with self.assertRaises(VaultError):
             self.vault.move("INDEX.md", "rootBackup.md")
         with self.assertRaises(VaultError):
-            self.vault.move("group.md", "BadName.md")
-        with self.assertRaises(VaultError):
             self.vault.move("members", "members/nested")
+        # Renaming to kebab-case / date-based filename succeeds
+        res_kebab = self.vault.move("group.md", "2026-01-02.md")
+        self.assertEqual(res_kebab.new_path, "2026-01-02.md")
 
     def test_delete_soft_trash_invisible_and_backlink_guards(self) -> None:
         # Create two notes so we can test merge-with-redirect and force delete

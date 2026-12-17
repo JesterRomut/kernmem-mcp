@@ -38,7 +38,6 @@ def _build_instructions(vault: MemoryVault, prompts: PromptConfig) -> str:
 
 def create_server(
     root: str | Path,
-    strict_naming: bool = True,
     strict_frontmatter: bool = True,
     max_index_entries: int | None = None,
     max_backlinks: int | None = None,
@@ -48,7 +47,6 @@ def create_server(
     prompts = load_prompts(prompts_path)
     vault = MemoryVault(
         root=root,
-        strict_naming=strict_naming,
         strict_frontmatter=strict_frontmatter,
         max_index_entries=max_index_entries,
         max_backlinks=max_backlinks,
@@ -253,12 +251,6 @@ def main(argv: list[str] | None = None) -> None:
         help="Optional path to a custom TOML prompts file (overrides default prompts.toml; or set MEM_MCP_PROMPTS).",
     )
     parser.add_argument(
-        "--no-strict-naming",
-        action="store_true",
-        default=not _parse_bool_env("MEM_MCP_STRICT_NAMING", True),
-        help="Disable lowerCamelCase filename validation for newly created files.",
-    )
-    parser.add_argument(
         "--no-strict-frontmatter",
         action="store_true",
         default=not _parse_bool_env("MEM_MCP_STRICT_FRONTMATTER", True),
@@ -308,7 +300,6 @@ def main(argv: list[str] | None = None) -> None:
     try:
         mcp = create_server(
             root=args.root,
-            strict_naming=not args.no_strict_naming,
             strict_frontmatter=not args.no_strict_frontmatter,
             max_index_entries=_resolve_optional_int_env(
                 args.max_index_entries, "MEM_MCP_MAX_INDEX_ENTRIES"

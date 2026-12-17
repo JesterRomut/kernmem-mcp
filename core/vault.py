@@ -22,7 +22,6 @@ from .frontmatter import (
 )
 from .prompts import PromptConfig, load_prompts
 
-CAMEL_SEGMENT_RE = re.compile(r"^[a-z][a-zA-Z0-9]*$")
 WIKILINK_RE = re.compile(r"\[\[([^\[\]]+)\]\]")
 
 
@@ -224,7 +223,6 @@ class MemoryVault:
     def __init__(
         self,
         root: str | Path,
-        strict_naming: bool = True,
         strict_frontmatter: bool = True,
         max_index_entries: int | None = None,
         max_backlinks: int | None = None,
@@ -237,7 +235,6 @@ class MemoryVault:
         prompts: PromptConfig | None = None,
     ) -> None:
         self.root = Path(root).expanduser().resolve()
-        self.strict_naming = strict_naming
         self.strict_frontmatter = strict_frontmatter
         self.prompts = prompts if prompts is not None else load_prompts()
         limits = self.prompts.limits
@@ -281,22 +278,6 @@ class MemoryVault:
 
     def _err(self, key: str, /, **kwargs: object) -> str:
         return self.prompts.render_error(key, **kwargs)
-
-    def _validate_camel_path(self, rel_posix: str, is_file: bool = True) -> None:
-        parts = [p for p in rel_posix.split("/") if p]
-        if not parts:
-            raise VaultError(self._err("path_empty"))
-        dirs = parts[:-1] if is_file else parts
-        for seg in dirs:
-            if not CAMEL_SEGMENT_RE.match(seg):
-                raise VaultError(self._err("invalid_dir_name", segment=seg))
-        if is_file:
-            filename = parts[-1]
-            if not filename.endswith(".md"):
-                raise VaultError(self._err("file_must_be_md", filename=filename))
-            stem = filename[:-3]
-            if stem != "INDEX" and not CAMEL_SEGMENT_RE.match(stem):
-                raise VaultError(self._err("invalid_file_name", filename=filename))
 
     def _resolve_inside(self, rel: str) -> Path:
         norm = _normalize_rel_str(rel)
@@ -1122,8 +1103,6 @@ class MemoryVault:
             existing_text = target.read_text(encoding="utf-8")
             if existing_text.strip():
                 raise VaultError(self._err("write_exists_non_empty", path=norm))
-        if not existed and self.strict_naming:
-            self._validate_camel_path(norm, is_file=True)
 
         norm_content = content.replace("\r\n", "\n")
         is_root_index = norm == "INDEX.md"
@@ -1282,8 +1261,6 @@ class MemoryVault:
                 raise VaultError(self._err("move_dir_into_self", src=src_rel, dst=dst_norm))
             if dst_path.exists():
                 raise VaultError(self._err("move_dst_exists", dst=dst_norm))
-            if self.strict_naming:
-                self._validate_camel_path(dst_norm, is_file=False)
 
             pre_lookup = self._build_link_lookup()
             dst_rel = dst_norm
@@ -1329,8 +1306,6 @@ class MemoryVault:
             raise VaultError(self._err("move_same_path", path=src_rel))
         if dst_candidate.exists():
             raise VaultError(self._err("move_dst_exists", dst=dst_norm))
-        if self.strict_naming:
-            self._validate_camel_path(dst_norm, is_file=True)
 
         # Prevent demoting 'foo/INDEX.md' -> 'foo.md' if 'foo/' still has other entries
         if src_path.name == "INDEX.md" and src_path.parent != self.root:

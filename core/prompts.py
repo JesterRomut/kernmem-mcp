@@ -82,9 +82,6 @@ MESSAGE_PLACEHOLDERS: dict[str, frozenset[str]] = {
 
 ERROR_PLACEHOLDERS: dict[str, frozenset[str]] = {
     "path_empty": frozenset(),
-    "invalid_dir_name": frozenset({"segment"}),
-    "file_must_be_md": frozenset({"filename"}),
-    "invalid_file_name": frozenset({"filename"}),
     "invalid_relative_path": frozenset({"path"}),
     "hidden_path_denied": frozenset({"path"}),
     "path_escapes_root": frozenset({"path"}),

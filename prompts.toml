@@ -202,9 +202,6 @@ no_links_updated = "无需更新其他文件的双链。"
 [errors]
 # 校验失败或护栏拦截时返回给 LLM 的错误提示（支持 {var} 占位符）
 path_empty = "路径不能为空。"
-invalid_dir_name = "目录名「{segment}」必须使用小写驼峰英文（需匹配 ^[a-z][a-zA-Z0-9]*$）。"
-file_must_be_md = "记忆文件名「{filename}」必须以 .md 结尾。"
-invalid_file_name = '''文件名「{filename}」必须为 INDEX.md 或小写驼峰英文（需匹配 ^[a-z][a-zA-Z0-9]*\.md$）。'''
 invalid_relative_path = "非法的相对路径：「{path}」"
 hidden_path_denied = "不允许访问隐藏路径：「{path}」"
 path_escapes_root = "路径超出记忆库根目录范围：「{path}」"

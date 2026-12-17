@@ -30,7 +30,7 @@
 | `mem_read(path="", offset=1, limit=None, max_entries=None, include_backlinks=True)` | 读指定 `.md`（默认最多返回 200 行，支持 `offset`/`limit` 按行翻页续读）；若 `path` 为目录或 `""`，返回该目录 `INDEX.md` 正文 + 实时生成的索引表（含别名、描述、大小与相对更新时间）；有其他笔记引用时末尾自动附带只读 Backlinks |
 | `mem_search(query, path="", regex=False, max_results=None, context_lines=0)` | 全库全文检索（包含路径、frontmatter 别名与正文，大小写不敏感）；非正则模式按空格拆分多词做文件级 AND 匹配，结果按相关性 + 最近更新时间排序，支持单文件命中限流、围绕关键词裁剪长行摘要与 `context_lines` 上下文；精确含空格短语请传 `regex=True` |
 | `mem_patch(path, old_text, new_text, replace_all=False)`      | 精确局部替换；写入前自动校验 YAML frontmatter 语法并防止误删 frontmatter                                                                                                                                                |
-| `mem_write(path, content, overwrite=False)`                   | 新建 `.md`（默认校验小写驼峰命名与 YAML frontmatter，防误覆盖已有非空文件）                                                                                                                                             |
+| `mem_write(path, content, overwrite=False)`                   | 新建 `.md`（默认校验 YAML frontmatter，防误覆盖已有非空文件）                                                                                                                                                           |
 | `mem_move(src, dst)`                                          | 移动/重命名笔记或目录（含 `foo.md` ↔ `foo/INDEX.md` 升降级），自动改写全库相关 `[[wikilink]]`                                                                                                                           |
 | `mem_delete(path, redirect_to=None, force=False)`             | 软删除笔记到隐藏 `.trash/`（或删空目录）；存在反链时默认拦截，合并笔记可传 `redirect_to` 自动重定向全库双链                                                                                                             |
 | `mem_tree(path="", max_depth=3)`                              | 查看目录树概览                                                                                                                                                                                                          |
@@ -61,7 +61,6 @@ mem-mcp --root /path/to/oz_mem
 | ------------------------- | ---------------------------------- | -------------------- | -------------------------------------------------------- |
 | `--root`                  | `MEM_MCP_ROOT`                     | 必填                 | 记忆库根目录路径                                         |
 | `--prompts`               | `MEM_MCP_PROMPTS`                  | `prompts.toml`       | 自定义提示词 TOML 文件路径（支持局部覆盖默认配置）       |
-| `--no-strict-naming`      | `MEM_MCP_STRICT_NAMING=false`      | 开启校验             | 关闭新建文件的小写驼峰命名校验                           |
 | `--no-strict-frontmatter` | `MEM_MCP_STRICT_FRONTMATTER=false` | 开启校验             | 关闭新建文件必须带 YAML frontmatter 的校验               |
 | `--max-index-entries`     | `MEM_MCP_MAX_INDEX_ENTRIES`        | `100`                | 目录实时索引默认最多展示条数                             |
 | `--max-backlinks`         | `MEM_MCP_MAX_BACKLINKS`            | `20`                 | `mem_read` 末尾默认最多附带的反向链接条数                |
